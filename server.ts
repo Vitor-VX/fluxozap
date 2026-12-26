@@ -2494,9 +2494,9 @@ async function startServer() {
   app.post('/api/sessions/:phoneNumber/send-agent-message', async (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
     const { phoneNumber } = req.params;
-    const { text, type = 'text', mediaUrl, caption, filename, pauseBot = false } = req.body;
+    const { text, type = 'text', mediaUrl, caption, filename, pauseBot = false, accountId } = req.body;
     const cleanPhone = phoneNumber.replace(/\D/g, '');
-    const session = getOrCreateSession(ws, cleanPhone);
+    const session = getOrCreateSession(ws, cleanPhone, accountId);
     if (pauseBot) session.botPaused = true;
 
     const acc = ws.whatsappAccounts.find((a) => a.id === session.accountId);
@@ -2551,7 +2551,7 @@ async function startServer() {
   app.post('/api/sessions/:phoneNumber/restart-flow', async (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
     const cleanPhone = req.params.phoneNumber.replace(/\D/g, '');
-    const session = getOrCreateSession(ws, cleanPhone);
+    const session = getOrCreateSession(ws, cleanPhone, req.body?.accountId);
     session.currentNodeId = null;
     session.waitingForInput = false;
     session.flowCompleted = false;
@@ -2571,7 +2571,7 @@ async function startServer() {
   app.post('/api/sessions/:phoneNumber/toggle-bot', (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
     const cleanPhone = req.params.phoneNumber.replace(/\D/g, '');
-    const session = getOrCreateSession(ws, cleanPhone);
+    const session = getOrCreateSession(ws, cleanPhone, req.body?.accountId);
     session.botPaused = !session.botPaused;
     session.updatedAt = new Date().toISOString();
     persistSession(ws, session);
@@ -2597,7 +2597,7 @@ async function startServer() {
   app.post('/api/sessions/:phoneNumber/clear-history', (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
     const cleanPhone = req.params.phoneNumber.replace(/\D/g, '');
-    const session = getOrCreateSession(ws, cleanPhone);
+    const session = getOrCreateSession(ws, cleanPhone, req.body?.accountId);
     session.history = [];
     session.updatedAt = new Date().toISOString();
     persistSession(ws, session);
@@ -2610,16 +2610,47 @@ async function startServer() {
     res.json({ success: true, message: 'Limpeza concluída.' });
   });
 
+  // Conversation list/detail APIs return the paginated shape expected by the
+  // workspace-aware UI. Older builds returned the raw array, which made the
+  // messages tab silently render an empty list even though sessions existed.
+  app.get('/api/sessions/:phoneNumber', (req: Request, res: Response, next: NextFunction) => {
+    if (req.params.phoneNumber === 'cleanup-expired') return next();
+    const ws = (req as WorkspaceRequest).workspace;
+    const cleanPhone = req.params.phoneNumber.replace(/\D/g, '');
+    const accountId = String(req.query.accountId || '').trim();
+    const session = Array.from(ws.sessions.values()).find((item) =>
+      item.phoneNumber === cleanPhone && (!accountId || item.accountId === accountId)
+    );
+    if (!session) return res.status(404).json({ error: 'Conversa não encontrada.' });
+    const requestedLimit = Number(req.query.messageLimit || 50);
+    const limit = Math.min(Math.max(Number.isFinite(requestedLimit) ? requestedLimit : 50, 1), 500);
+    const total = session.history.length;
+    const history = total > limit ? session.history.slice(total - limit) : session.history;
+    res.json({
+      session: { ...updateWindowState(session), history },
+      pagination: { total, loaded: history.length, hasMore: total > history.length, nextLimit: Math.min(total, history.length + 50) },
+    });
+  });
+
   app.get('/api/sessions', (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
     const accountId = req.query.accountId as string;
+    const rawOffset = Number(req.query.offset || 0);
+    const rawLimit = Number(req.query.limit || 30);
+    const offset = Math.max(Number.isFinite(rawOffset) ? rawOffset : 0, 0);
+    const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 30, 1), 100);
     let list = Array.from(ws.sessions.values())
       .filter((s) => s.phoneNumber !== 'simulator_user')
-      .map(updateWindowState);
+      .map(updateWindowState)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     if (accountId && accountId !== 'all') {
       list = list.filter((s) => s.accountId === accountId);
     }
-    res.json(list);
+    const page = list.slice(offset, offset + limit);
+    res.json({
+      sessions: page,
+      pagination: { total: list.length, hasMore: offset + page.length < list.length, nextOffset: offset + page.length, nextCursor: null },
+    });
   });
 
   // =============================================
