@@ -2552,10 +2552,26 @@ async function startServer() {
     const ws = (req as WorkspaceRequest).workspace;
     const cleanPhone = req.params.phoneNumber.replace(/\D/g, '');
     const session = getOrCreateSession(ws, cleanPhone, req.body?.accountId);
+    const resetNow = new Date();
+    const autoDeleteAt = new Date(resetNow.getTime() + (session.autoDeleteDays || 7) * 24 * 60 * 60 * 1000);
+    const activeAccount = ws.whatsappAccounts.find((item) => item.id === session.accountId);
+    // Replaying a funnel starts a clean contact run: previous messages,
+    // variables, waits and ad attribution must not influence the new run.
+    session.history = [];
+    session.variables = { phone: cleanPhone };
+    session.name = undefined;
+    session.referral = undefined;
+    session.activeFlowId = activeAccount?.flow?.id || ws.currentFlow.id;
     session.currentNodeId = null;
     session.waitingForInput = false;
+    session.waitingVariableName = undefined;
     session.flowCompleted = false;
     session.botPaused = false;
+    session.lastCustomerMessageAt = resetNow.toISOString();
+    session.windowExpiresAt = new Date(resetNow.getTime() + 24 * 60 * 60 * 1000).toISOString();
+    session.windowType = '24h_standard';
+    session.isWindowOpen = true;
+    session.autoDeleteAt = autoDeleteAt.toISOString();
     session.updatedAt = new Date().toISOString();
     if (req.body?.triggerNow) {
       await runFlowStep(ws, session, true, getRequestBaseUrl(req));

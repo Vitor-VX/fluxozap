@@ -593,7 +593,7 @@ export const ConversationsList: React.FC<ConversationsListProps> = ({
   // Restart Flow
   const handleRestartFlow = async (triggerNow: boolean) => {
     if (!selectedSession) return;
-    if (!confirm(`Deseja restaurar o funil para ${selectedSession.phoneNumber}? ${triggerNow ? 'O robô enviará a primeira mensagem imediatamente.' : 'O robô responderá com o início do funil na próxima mensagem do cliente.'}`)) return;
+    if (!confirm(`Deseja apagar o estado atual e reenviar o funil para ${selectedSession.phoneNumber}? ${triggerNow ? 'O histórico será resetado e a primeira mensagem será enviada agora.' : 'O funil ficará pronto para a próxima mensagem do cliente.'}`)) return;
 
     try {
       const res = await fetch(`/api/sessions/${selectedSession.phoneNumber}/restart-flow`, {
@@ -607,7 +607,7 @@ export const ConversationsList: React.FC<ConversationsListProps> = ({
         setFlowRestoredNotice(
           triggerNow
             ? 'Funil reiniciado e primeira mensagem disparada com sucesso!'
-            : 'Funil restaurado! O cliente receberá o funil do início ao enviar a próxima mensagem.'
+            : 'Funil resetado! O cliente receberá o funil do início na próxima mensagem.'
         );
         setTimeout(() => setFlowRestoredNotice(null), 6000);
         fetchSessions(true);
@@ -1054,13 +1054,13 @@ export const ConversationsList: React.FC<ConversationsListProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => handleRestartFlow(false)}
+                  onClick={() => handleRestartFlow(true)}
                   disabled={selectedSession.isBlocked}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-semibold cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                  title="Restaurar fluxo: na próxima mensagem, o cliente recebe o funil do início"
+                  title="Apagar o estado atual e reenviar o funil imediatamente"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Restaurar Fluxo</span>
+                  <span>Enviar Funil</span>
                 </button>
 
                 <button
