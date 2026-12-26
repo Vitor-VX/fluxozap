@@ -14,7 +14,6 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { MetaConfig } from '../../types/flow';
-import { getActiveWorkspaceSlug } from '../../lib/workspace';
 
 interface MetaApiSettingsProps {
   onOpenLogs?: () => void;
@@ -56,9 +55,7 @@ export const MetaApiSettings: React.FC<MetaApiSettingsProps> = ({
   } | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
-  const currentSlug = getActiveWorkspaceSlug();
   const webhookUrl = `${window.location.origin}/api/webhook`;
-  const dedicatedWebhookUrl = `${window.location.origin}/api/webhook/${currentSlug}`;
 
   const fetchConfig = async () => {
     try {
@@ -497,30 +494,6 @@ export const MetaApiSettings: React.FC<MetaApiSettingsProps> = ({
                 </button>
               </div>
             </div>
-
-            {currentSlug !== 'default' && (
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  URL de Retorno Exclusiva deste Ambiente (<code>/w/{currentSlug}</code>)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={dedicatedWebhookUrl}
-                    className="flex-1 px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-mono text-xs select-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(dedicatedWebhookUrl)}
-                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copiar</span>
-                  </button>
-                </div>
-              </div>
-            )}
 
             <div>
               <label className="block font-semibold text-slate-700 mb-1">

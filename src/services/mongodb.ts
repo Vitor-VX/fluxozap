@@ -168,7 +168,7 @@ class MongoService {
 
     if (!targetUri) {
       state.status = 'disconnected';
-      state.lastError = 'Nenhuma URI de conexão do MongoDB Atlas informada para este ambiente.';
+      state.lastError = 'Nenhuma URI de conexão do MongoDB Atlas informada.';
       return {
         success: false,
         message: state.lastError,
@@ -208,7 +208,7 @@ class MongoService {
 
       return {
         success: true,
-        message: `Conectado com sucesso ao MongoDB Atlas exclusivo deste ambiente (${state.slug})!`,
+        message: 'Conectado com sucesso ao MongoDB Atlas!',
         status: await this.getStatus(slug),
       };
     } catch (err: any) {
@@ -238,7 +238,7 @@ class MongoService {
       state.lastError = null;
       return {
         success: true,
-        message: `Desconectado do MongoDB Atlas (${state.slug}).`,
+        message: 'Desconectado do MongoDB Atlas.',
         status: await this.getStatus(slug),
       };
     } catch (err: any) {

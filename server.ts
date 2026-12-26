@@ -239,13 +239,13 @@ async function sendMetaWhatsAppMessage(
       recipient: recipientPhone,
       messageType,
       success: false,
-      metaErrorMessage: 'Credenciais da Meta Cloud API não configuradas neste ambiente.',
+      metaErrorMessage: 'Credenciais da Meta Cloud API não configuradas.',
       diagnosticTip:
-        'Acesse "Configuração Meta API" neste workspace e informe seu Phone Number ID e Access Token reais.',
+        'Acesse "Configuração Meta API" e informe seu Phone Number ID e Access Token reais.',
     });
     return {
       success: false,
-      error: 'Credenciais da Meta Cloud API não configuradas neste workspace.',
+      error: 'Credenciais da Meta Cloud API não configuradas.',
       logEntry: log,
     };
   }
@@ -1188,38 +1188,23 @@ async function startServer() {
   app.get('/api/workspaces', (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
     const base = getRequestBaseUrl(req);
+    const entry = workspaceManager.getRegistryEntry(ws.slug);
+    const urlPath = ws.slug === 'default' ? '/' : `/w/${ws.slug}`;
 
-    // STRICT PRIVACY: Custom workspaces (/w/:slug) only see their own workspace info!
-    if (ws.slug !== 'default') {
-      const entry = workspaceManager.getRegistryEntry(ws.slug);
-      return res.json([
-        {
-          slug: ws.slug,
-          name: entry?.name || ws.slug,
-          description: entry?.description || '',
-          isDefault: false,
-          isPrivate: Boolean(entry?.isPrivate),
-          url: `${base}/w/${ws.slug}`,
-          webhookUrl: `${base}/api/webhook/${ws.slug}`,
-          xpagWebhookUrl: `${base}/api/xpag/webhook/${ws.slug}`,
-          createdAt: entry?.createdAt || new Date().toISOString(),
-        },
-      ]);
-    }
-
-    // Default workspace lists non-private workspaces (or all created from default)
-    const list = workspaceManager.getRegistry().map((entry) => ({
-      slug: entry.slug,
-      name: entry.name,
-      description: entry.description || '',
-      isDefault: Boolean(entry.isDefault),
-      isPrivate: Boolean(entry.isPrivate),
-      url: entry.slug === 'default' ? `${base}/` : `${base}/w/${entry.slug}`,
-      webhookUrl: entry.slug === 'default' ? `${base}/api/webhook` : `${base}/api/webhook/${entry.slug}`,
-      xpagWebhookUrl: `${base}/api/xpag/webhook/${entry.slug}`,
-      createdAt: entry.createdAt,
-    }));
-    res.json(list);
+    // Never expose or enumerate other isolated URLs from any endpoint
+    res.json([
+      {
+        slug: ws.slug,
+        name: entry?.name || (ws.slug === 'default' ? 'Principal' : ws.slug),
+        description: entry?.description || '',
+        isDefault: ws.slug === 'default',
+        isPrivate: Boolean(entry?.isPrivate),
+        url: `${base}${urlPath}`,
+        webhookUrl: ws.slug === 'default' ? `${base}/api/webhook` : `${base}/api/webhook/${ws.slug}`,
+        xpagWebhookUrl: `${base}/api/xpag/webhook/${ws.slug}`,
+        createdAt: entry?.createdAt || new Date().toISOString(),
+      },
+    ]);
   });
 
   app.post('/api/workspaces', (req: Request, res: Response) => {
@@ -1279,7 +1264,7 @@ async function startServer() {
       }
       res.json({
         success: true,
-        message: 'Configurações do Cloudflare R2 salvas para este workspace!',
+        message: 'Configurações do Cloudflare R2 salvas com sucesso!',
         config: r2StorageService.getConfig(ws.slug),
       });
     } catch (err: any) {
@@ -1350,7 +1335,7 @@ async function startServer() {
     if (!mongoService.isConnected(ws.slug)) {
       return res.status(400).json({
         success: false,
-        message: 'MongoDB Atlas não está conectado neste workspace.',
+        message: 'MongoDB Atlas não está conectado.',
       });
     }
     try {
@@ -1362,7 +1347,7 @@ async function startServer() {
       }
       res.json({
         success: true,
-        message: `Dados do ambiente "${ws.slug}" sincronizados com o MongoDB Atlas!`,
+        message: 'Dados sincronizados com o MongoDB Atlas!',
         status: await mongoService.getStatus(ws.slug),
       });
     } catch (err: any) {
@@ -1722,7 +1707,7 @@ async function startServer() {
         success: true,
         message: isSyncedWithMeta
           ? `Número ${newAccount.phoneNumber || newAccount.name} adicionado e sincronizado com a Meta!`
-          : `Número ${newAccount.name} adicionado ao workspace!`,
+          : `Número ${newAccount.name} adicionado com sucesso!`,
         account: { ...newAccount, accessToken: '' },
       });
     } catch (err: any) {
@@ -1983,7 +1968,7 @@ async function startServer() {
     const base = getRequestBaseUrl(req);
     res.json({
       success: true,
-      message: 'Configurações da Xpag Global salvas com sucesso para este workspace!',
+      message: 'Configurações da Xpag Global salvas com sucesso!',
       config: {
         ...getPublicXpagConfig(ws.xpagConfig),
         webhookUrl: `${base}/api/xpag/webhook/${ws.slug}`,

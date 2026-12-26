@@ -195,7 +195,7 @@ export const XpagSettings: React.FC = () => {
                 Xpag Global — Pagamentos México (SPEI &amp; OXXO)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Gere transferências SPEI (CLABE) e boletos OXXO diretamente no meio do funil do WhatsApp. Credenciais exclusivas deste ambiente.
+                Gere transferências SPEI (CLABE) e boletos OXXO diretamente no meio do funil do WhatsApp.
               </p>
             </div>
           </div>
@@ -402,7 +402,7 @@ export const XpagSettings: React.FC = () => {
             Webhook de Confirmação Xpag Global
           </h3>
           <p className="text-slate-600">
-            Configure esta URL no painel da Xpag Global para confirmar pagamentos SPEI e OXXO automaticamente neste workspace:
+            Configure esta URL no painel da Xpag Global para confirmar pagamentos SPEI e OXXO automaticamente:
           </p>
           <div className="flex gap-2">
             <input
@@ -513,7 +513,7 @@ export const XpagSettings: React.FC = () => {
 
           {payments.length === 0 ? (
             <div className="p-8 text-center text-slate-400">
-              Nenhuma cobrança SPEI ou OXXO gerada ainda neste workspace. Adicione o bloco{' '}
+              Nenhuma cobrança SPEI ou OXXO gerada ainda. Adicione o bloco{' '}
               <strong>Pagamento México (Xpag)</strong> no Editor de Fluxo ou gere um teste acima.
             </div>
           ) : (

@@ -9,7 +9,6 @@ import {
   Cloud,
   DollarSign,
   CreditCard,
-  Globe,
   AlertTriangle,
 } from 'lucide-react';
 import { FlowEditor } from './components/flow/FlowEditor';
@@ -22,9 +21,7 @@ import { ApiSpendTracker } from './components/analytics/ApiSpendTracker';
 import { XpagSettings } from './components/payments/XpagSettings';
 import { AccountHeaderSelector } from './components/accounts/AccountHeaderSelector';
 import { AccountManagerModal } from './components/accounts/AccountManagerModal';
-import { WorkspaceModal } from './components/workspaces/WorkspaceModal';
 import { WhatsAppAccount } from './types/flow';
-import { getActiveWorkspaceSlug, getWorkspacePath } from './lib/workspace';
 
 type ActiveTab =
   | 'editor'
@@ -40,10 +37,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('editor');
   const [hasErrors, setHasErrors] = useState(false);
   const [isMongoConnected, setIsMongoConnected] = useState(false);
-
-  // Active isolated workspace slug from URL
-  const currentSlug = getActiveWorkspaceSlug();
-  const [isWorkspaceModalOpen, setIsWorkspaceModalOpen] = useState(false);
 
   // WhatsApp accounts state (NO fake numbers - comes strictly from backend/Meta)
   const [accounts, setAccounts] = useState<WhatsAppAccount[]>([]);
@@ -107,7 +100,7 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen w-screen bg-slate-50 text-slate-900 select-none overflow-hidden font-sans">
       <header className="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0 z-20">
-        {/* Zone 1: Brand + Workspace URL badge + Real Meta Account Selector */}
+        {/* Zone 1: Brand + Real Meta Account Selector */}
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs">
@@ -117,19 +110,6 @@ export default function App() {
               FluxoZap
             </span>
           </div>
-
-          {/* Workspace URL Indicator / Switcher */}
-          <button
-            type="button"
-            onClick={() => setIsWorkspaceModalOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11px] font-semibold cursor-pointer transition-colors"
-            title="Gerenciar ambientes isolados por URL (bancos de dados separados)"
-          >
-            <Globe className="w-3.5 h-3.5 text-indigo-600" />
-            <span className="font-mono max-w-[110px] truncate">
-              {getWorkspacePath(currentSlug)}
-            </span>
-          </button>
 
           {/* Real Meta Account Selector OR Disconnected Notice */}
           {accounts.length > 0 ? (
@@ -144,7 +124,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('settings')}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
-              title="Nenhum número real da Meta conectado neste ambiente. Clique para configurar."
+              title="Nenhum número real da Meta conectado. Clique para configurar."
             >
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span className="hidden sm:inline">Nenhum número conectado</span>
@@ -306,12 +286,6 @@ export default function App() {
         activeAccountId={activeAccountId}
         onSelectAccount={(id) => setActiveAccountId(id)}
         onRefreshAccounts={fetchAccounts}
-      />
-
-      <WorkspaceModal
-        isOpen={isWorkspaceModalOpen}
-        onClose={() => setIsWorkspaceModalOpen(false)}
-        currentSlug={currentSlug}
       />
     </div>
   );
