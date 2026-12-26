@@ -56,7 +56,7 @@ export const AccountHeaderSelector: React.FC<AccountHeaderSelectorProps> = ({
         <Smartphone className="w-3.5 h-3.5 text-slate-500 shrink-0" />
         <div className="flex items-baseline gap-1.5 max-w-[190px] truncate text-left">
           <span className="font-bold text-slate-800 truncate">
-            {activeAccount?.phoneNumber || activeAccount?.name || 'Linha Meta'}
+            {activeAccount?.phoneNumber || activeAccount?.name || 'Linha UazAPI'}
           </span>
           {!activeAccount?.phoneNumber && activeAccount?.phoneNumberId && (
             <span className="text-[10px] text-slate-400 font-mono hidden md:inline">

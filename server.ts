@@ -5,6 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { mongoService } from './src/services/mongodb';
 import { r2StorageService } from './src/services/r2Storage';
+import { uazapiService, UazapiHttpError } from './src/services/uazapi';
 import {
   workspaceManager,
   WorkspaceState,
@@ -221,13 +222,88 @@ async function fetchMetaPhoneDetails(phoneNumberId: string, accessToken: string)
   return { ok: response.ok, status: response.status, data };
 }
 
+function inferMimeType(filename: string): string {
+  const extension = path.extname(filename).toLowerCase();
+  const types: Record<string, string> = {
+    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+    '.gif': 'image/gif', '.pdf': 'application/pdf', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg',
+    '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.mp4': 'video/mp4', '.mov': 'video/quicktime',
+  };
+  return types[extension] || 'application/octet-stream';
+}
+
 async function sendMetaWhatsAppMessage(
   ws: WorkspaceState,
   recipientPhone: string,
   messageType: 'text' | 'image' | 'document' | 'audio' | 'video',
-  payload: { text?: string; mediaUrl?: string; caption?: string; filename?: string },
-  accountOverride?: { phoneNumberId?: string; accessToken?: string }
+  payload: { text?: string; mediaUrl?: string; caption?: string; filename?: string; replyToMessageId?: string },
+  accountOverride?: { id?: string; name?: string; phoneNumberId?: string; accessToken?: string; uazapiToken?: string }
 ): Promise<{ success: boolean; data?: any; error?: string; logEntry?: ApiLogEntry }> {
+  // UazAPI is the canonical WhatsApp transport. The Meta branch below remains
+  // only as a compatibility path for legacy accounts that have not been
+  // migrated yet; newly created lines always carry an isolated UazAPI token.
+  if (accountOverride?.uazapiToken) {
+    const cleanPhone = recipientPhone.replace(/\D/g, '');
+    const isMedia = messageType !== 'text';
+    const endpoint = isMedia ? 'POST /send/media' : 'POST /send/text';
+    let requestPayload: any;
+    try {
+      let data: any;
+      if (!isMedia) {
+        requestPayload = { number: cleanPhone, text: payload.text || '', replyid: payload.replyToMessageId };
+        data = await uazapiService.sendText(accountOverride.uazapiToken, cleanPhone, payload.text || '', payload.replyToMessageId);
+      } else {
+        let file = payload.mediaUrl || '';
+        if (file.startsWith('/uploads/')) {
+          const filename = path.basename(file);
+          const localPath = path.resolve(UPLOADS_DIR, filename);
+          if (!localPath.startsWith(`${UPLOADS_DIR}${path.sep}`) || !fs.existsSync(localPath)) {
+            throw new Error('O arquivo local informado não foi encontrado.');
+          }
+          const mime = inferMimeType(filename);
+          file = `data:${mime};base64,${fs.readFileSync(localPath).toString('base64')}`;
+        }
+        if (!file) throw new Error('Nenhuma mídia foi informada.');
+        const type = messageType === 'audio' ? 'audio' : messageType;
+        requestPayload = {
+          number: cleanPhone,
+          type,
+          file: /^data:/i.test(file) ? '[base64]' : file,
+          text: messageType === 'audio' ? undefined : payload.caption,
+          docName: messageType === 'document' ? payload.filename || 'documento.pdf' : undefined,
+          replyid: payload.replyToMessageId,
+        };
+        data = await uazapiService.sendMedia(accountOverride.uazapiToken, {
+          number: cleanPhone,
+          type,
+          file,
+          text: messageType === 'audio' ? undefined : payload.caption,
+          docName: messageType === 'document' ? payload.filename || 'documento.pdf' : undefined,
+          replyid: payload.replyToMessageId,
+        });
+      }
+      const log = addApiLog(ws, {
+        type: 'outgoing_message', direction: 'outbound', endpoint,
+        accountId: accountOverride.id, accountName: accountOverride.name,
+        recipient: cleanPhone, messageType, httpStatus: 200, success: true,
+        requestPayload, responseBody: data,
+      });
+      return { success: true, data, logEntry: log };
+    } catch (err: any) {
+      const status = err instanceof UazapiHttpError ? err.status : 500;
+      const responseBody = err instanceof UazapiHttpError ? err.responseBody : undefined;
+      const message = err?.message || 'Falha ao enviar mensagem pela UazAPI.';
+      const log = addApiLog(ws, {
+        type: 'error', direction: 'outbound', endpoint,
+        accountId: accountOverride.id, accountName: accountOverride.name,
+        recipient: cleanPhone, messageType, httpStatus: status, success: false,
+        requestPayload, responseBody, metaErrorMessage: message,
+        diagnosticTip: responseBody?.provider_message_ptbr || responseBody?.message_ptbr || message,
+      });
+      return { success: false, error: `UazAPI (${status}): ${message}`, data: responseBody, logEntry: log };
+    }
+  }
+
   const activePhoneNumberId = (accountOverride?.phoneNumberId || ws.metaConfig.phoneNumberId || '').trim();
   const activeAccessToken = (accountOverride?.accessToken || ws.metaConfig.accessToken || '').trim();
 
@@ -384,7 +460,13 @@ async function runFlowStep(
   const nodes = activeFlow?.nodes || [];
   const edges = activeFlow?.edges || [];
   const accountCreds = sessionAccount
-    ? { phoneNumberId: sessionAccount.phoneNumberId, accessToken: sessionAccount.accessToken }
+    ? {
+        id: sessionAccount.id,
+        name: sessionAccount.name,
+        phoneNumberId: sessionAccount.phoneNumberId,
+        accessToken: sessionAccount.accessToken,
+        uazapiToken: sessionAccount.uazapiToken,
+      }
     : undefined;
 
   const executionErrors: string[] = [];
@@ -1097,7 +1179,7 @@ async function markPaymentPaidAndNotify(
     ws.xpagConfig.autoNotifyWhatsapp &&
     payment.phoneNumber &&
     payment.phoneNumber !== 'simulator_user' &&
-    ws.metaConfig.accessToken
+    (ws.metaConfig.accessToken || ws.whatsappAccounts.some((item) => item.uazapiToken))
   ) {
     const acc = ws.whatsappAccounts.find((a) => a.id === payment.accountId);
     await sendMetaWhatsAppMessage(
@@ -1105,7 +1187,7 @@ async function markPaymentPaidAndNotify(
       payment.phoneNumber,
       'text',
       { text: confirmText },
-      acc ? { phoneNumberId: acc.phoneNumberId, accessToken: acc.accessToken } : undefined
+      acc ? { id: acc.id, name: acc.name, phoneNumberId: acc.phoneNumberId, accessToken: acc.accessToken, uazapiToken: acc.uazapiToken } : undefined
     );
   }
 
@@ -1574,13 +1656,106 @@ async function startServer() {
   // =============================================
   app.get('/api/accounts', (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
-    // Do not expose raw accessToken to frontend
+    // Never expose provider credentials to the browser.
     const safe = ws.whatsappAccounts.map((a) => ({
       ...a,
       accessToken: '',
+      uazapiToken: undefined,
       hasAccessToken: Boolean(a.accessToken || ws.metaConfig.accessToken),
+      hasInstanceToken: Boolean(a.uazapiToken),
     }));
     res.json(safe);
+  });
+
+  app.get('/api/uazapi/config', (_req: Request, res: Response) => {
+    res.json(uazapiService.getConfig());
+  });
+
+  app.post('/api/uazapi/config', async (req: Request, res: Response) => {
+    try {
+      uazapiService.updateConfig({ serverUrl: req.body?.serverUrl, adminToken: req.body?.adminToken });
+      res.json({ success: true, message: 'Configuração da UazAPI salva.', config: uazapiService.getConfig() });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post('/api/uazapi/test', async (_req: Request, res: Response) => {
+    try {
+      const result = await uazapiService.testAdminConnection();
+      res.json({ success: true, result });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ success: false, error: err.message, details: err.responseBody });
+    }
+  });
+
+  app.get('/api/accounts/:id/status', async (req: Request, res: Response) => {
+    const ws = (req as WorkspaceRequest).workspace;
+    const account = ws.whatsappAccounts.find((item) => item.id === req.params.id);
+    if (!account) return res.status(404).json({ success: false, error: 'Linha do WhatsApp não encontrada.' });
+    if (!account.uazapiToken) return res.status(409).json({ success: false, error: 'Esta linha não possui uma instância UazAPI.' });
+    try {
+      const data = await uazapiService.getInstanceStatus(account.uazapiToken);
+      const instance = data?.instance || {};
+      account.connectionStatus = instance.status || ((data as any)?.status?.connected ? 'connected' : 'disconnected');
+      if (instance.owner) account.phoneNumber = String(instance.owner).replace(/\D/g, '');
+      account.verifiedName = instance.profileName || account.verifiedName;
+      account.updatedAt = new Date().toISOString();
+      ws.saveAccounts();
+      res.json({ success: true, status: account.connectionStatus, data, instance, account: { ...account, uazapiToken: undefined } });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ success: false, error: err.message, details: err.responseBody });
+    }
+  });
+
+  app.post('/api/accounts/:id/connect', async (req: Request, res: Response) => {
+    const ws = (req as WorkspaceRequest).workspace;
+    const account = ws.whatsappAccounts.find((item) => item.id === req.params.id);
+    if (!account) return res.status(404).json({ success: false, error: 'Linha do WhatsApp não encontrada.' });
+    if (!account.uazapiToken) return res.status(409).json({ success: false, error: 'Esta linha não possui uma instância UazAPI.' });
+    try {
+      const data = await uazapiService.connectInstance(account.uazapiToken);
+      account.connectionStatus = data?.instance?.status || 'connecting';
+      account.updatedAt = new Date().toISOString();
+      ws.saveAccounts();
+      res.json({ success: true, data, account: { ...account, uazapiToken: undefined } });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ success: false, error: err.message, details: err.responseBody });
+    }
+  });
+
+  app.post('/api/accounts/:id/disconnect', async (req: Request, res: Response) => {
+    const ws = (req as WorkspaceRequest).workspace;
+    const account = ws.whatsappAccounts.find((item) => item.id === req.params.id);
+    if (!account) return res.status(404).json({ success: false, error: 'Linha do WhatsApp não encontrada.' });
+    if (!account.uazapiToken) return res.status(409).json({ success: false, error: 'Esta linha não possui uma instância UazAPI.' });
+    try {
+      const data = await uazapiService.disconnectInstance(account.uazapiToken);
+      account.connectionStatus = 'disconnected';
+      account.updatedAt = new Date().toISOString();
+      ws.saveAccounts();
+      res.json({ success: true, data, account: { ...account, uazapiToken: undefined } });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ success: false, error: err.message, details: err.responseBody });
+    }
+  });
+
+  app.post('/api/accounts/:id/configure-webhook', async (req: Request, res: Response) => {
+    const ws = (req as WorkspaceRequest).workspace;
+    const account = ws.whatsappAccounts.find((item) => item.id === req.params.id);
+    if (!account) return res.status(404).json({ success: false, error: 'Linha do WhatsApp não encontrada.' });
+    if (!account.uazapiToken) return res.status(409).json({ success: false, error: 'Esta linha não possui uma instância UazAPI.' });
+    const origin = String(req.body?.publicOrigin || getRequestBaseUrl(req)).replace(/\/$/, '');
+    if (!/^https:\/\//i.test(origin) || /localhost|127\.0\.0\.1/i.test(origin)) {
+      return res.status(400).json({ success: false, error: 'Informe uma URL HTTPS pública para o webhook.' });
+    }
+    try {
+      const webhookUrl = `${origin}/api/webhooks/uazapi`;
+      const data = await uazapiService.configureWebhook(account.uazapiToken, webhookUrl);
+      res.json({ success: true, webhookUrl, data });
+    } catch (err: any) {
+      res.status(err.status || 500).json({ success: false, error: err.message, details: err.responseBody });
+    }
   });
 
   app.post('/api/accounts/sync-meta', async (req: Request, res: Response) => {
@@ -1650,6 +1825,51 @@ async function startServer() {
     const ws = (req as WorkspaceRequest).workspace;
     try {
       const { name, phoneNumber, phoneNumberId, wabaId, accessToken, color, isDefault } = req.body;
+
+      // UazAPI lines are created as isolated instances. The instance token is
+      // stored only in this workspace's account file and never returned to UI.
+      if (!phoneNumberId || req.body?.provider === 'uazapi') {
+        if (!name) return res.status(400).json({ success: false, error: 'Informe um nome para a linha.' });
+        if (!uazapiService.getConfig().isConfigured) {
+          return res.status(400).json({ success: false, error: 'Configure a Server URL e o Admin Token da UazAPI antes de criar uma linha.' });
+        }
+        const created = await uazapiService.createInstance(String(name).trim());
+        const instance = created.instance || {};
+        if (!instance.id || !instance.token) {
+          return res.status(502).json({ success: false, error: 'A UazAPI criou a instância sem retornar ID e token.' });
+        }
+        if (isDefault || ws.whatsappAccounts.length === 0) ws.whatsappAccounts.forEach((a) => (a.isDefault = false));
+        const now = new Date().toISOString();
+        const account: WhatsAppAccount = {
+          id: `acc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: String(name).trim(), phoneNumber: '', phoneNumberId: String(instance.id),
+          provider: 'uazapi', uazapiInstanceId: String(instance.id), uazapiToken: String(instance.token),
+          connectionStatus: instance.status || 'disconnected', isDefault: Boolean(isDefault) || ws.whatsappAccounts.length === 0,
+          color: color || 'blue', flow: JSON.parse(JSON.stringify(ws.currentFlow)), createdAt: now, updatedAt: now,
+        };
+        ws.whatsappAccounts.push(account); ws.saveAccounts();
+        const instanceToken = account.uazapiToken!;
+        let connection: any;
+        let warning: string | undefined;
+        try {
+          connection = await uazapiService.connectInstance(instanceToken);
+          account.connectionStatus = connection?.instance?.status || 'connecting';
+          const origin = getRequestBaseUrl(req).replace(/\/$/, '');
+          if (/^https:\/\//i.test(origin) && !/localhost|127\.0\.0\.1/i.test(origin)) {
+            await uazapiService.configureWebhook(instanceToken, `${origin}/api/webhooks/uazapi`);
+          } else {
+            warning = 'A instância foi criada. Configure o webhook quando o FluxoZap estiver em uma URL HTTPS pública.';
+          }
+          ws.saveAccounts();
+        } catch (err: any) {
+          warning = err.message || 'A instância foi criada, mas a conexão ainda não pôde ser iniciada.';
+        }
+        return res.json({
+          success: true, message: `Instância ${account.name} criada na UazAPI. Escaneie o QR Code para conectar o número.`,
+          account: { ...account, uazapiToken: undefined, hasInstanceToken: true }, connection, warning,
+        });
+      }
+
       if (!name || !phoneNumberId) {
         return res.status(400).json({ success: false, error: 'Nome e Phone Number ID são obrigatórios.' });
       }
@@ -1735,7 +1955,7 @@ async function startServer() {
     if (color !== undefined) account.color = color;
     account.updatedAt = new Date().toISOString();
     ws.saveAccounts();
-    res.json({ success: true, message: 'Dados atualizados.', account: { ...account, accessToken: '' } });
+    res.json({ success: true, message: 'Dados atualizados.', account: { ...account, accessToken: '', uazapiToken: undefined, hasInstanceToken: Boolean(account.uazapiToken) } });
   });
 
   app.delete('/api/accounts/:id', (req: Request, res: Response) => {
@@ -2108,6 +2328,73 @@ async function startServer() {
   app.post('/api/xpag/webhook', (req, res) => handleXpagWebhook(req, res, null));
   app.post('/api/xpag/webhook/:slug', (req, res) => handleXpagWebhook(req, res, req.params.slug));
 
+  // UazAPI sends the instance token in the event envelope. Resolve it across
+  // isolated workspaces so one line can never receive another workspace's event.
+  app.post('/api/webhooks/uazapi', (req: Request, res: Response) => {
+    res.sendStatus(200);
+    void (async () => {
+      const body = req.body || {};
+      let owner: { ws: WorkspaceState; account: WhatsAppAccount } | undefined;
+      for (const slug of workspaceManager.getAllKnownSlugs()) {
+        const candidateWs = workspaceManager.getWorkspace(slug);
+        const candidate = candidateWs.whatsappAccounts.find(
+          (item) => item.uazapiToken && item.uazapiToken === String(body.token || '')
+        );
+        if (candidate) { owner = { ws: candidateWs, account: candidate }; break; }
+      }
+      if (!owner) return;
+      const { ws, account } = owner;
+      const safeBody = { ...body, token: '[redacted]' };
+      addApiLog(ws, {
+        type: 'incoming_webhook', direction: 'inbound', endpoint: 'POST /api/webhooks/uazapi',
+        accountId: account.id, sender: account.phoneNumber, messageType: body.EventType,
+        success: true, requestPayload: safeBody,
+      });
+
+      if (body.EventType === 'connection') {
+        const instance = body.instance || {};
+        account.connectionStatus = instance.status || body.status || account.connectionStatus || 'disconnected';
+        const connectedOwner = String(body.owner || instance.owner || '').replace(/\D/g, '');
+        if (connectedOwner) account.phoneNumber = connectedOwner;
+        account.verifiedName = instance.profileName || account.verifiedName;
+        account.updatedAt = new Date().toISOString();
+        ws.saveAccounts();
+        return;
+      }
+      if (body.EventType !== 'messages') return;
+      const message = body.message || {};
+      if (message.fromMe || message.wasSentByApi || message.isGroup) return;
+      const senderJid = String(message.sender_pn || message.sender || message.chatid || '').split('@')[0];
+      const cleanPhone = senderJid.replace(/\D/g, '');
+      if (!cleanPhone) return;
+      const session = getOrCreateSession(ws, cleanPhone, account.id);
+      session.accountId = account.id;
+      session.accountPhoneNumberId = account.uazapiInstanceId || account.phoneNumberId;
+      if (message.senderName && !session.name) session.name = String(message.senderName);
+      const messageId = String(message.messageid || message.id || `uaz_${Date.now()}`);
+      if (session.history.some((entry) => entry.id === messageId)) return;
+      let content: any = message.content || {};
+      if (typeof content === 'string') { try { content = JSON.parse(content); } catch { content = {}; } }
+      const text = String(message.text || content?.text || '').trim();
+      const typeName = String(message.messageType || '').toLowerCase();
+      const mediaType = typeName.includes('image') ? 'image' : typeName.includes('audio') || typeName.includes('ptt') ? 'audio' : typeName.includes('video') ? 'video' : typeName.includes('document') ? 'document' : 'text';
+      if (mediaType === 'text' && text) {
+        await handleIncomingUserMessage(ws, session, text, true, getRequestBaseUrl(req));
+        return;
+      }
+      const fallback = mediaType === 'image' ? '[Foto Recebida]' : mediaType === 'audio' ? '[Áudio Recebido]' : mediaType === 'video' ? '[Vídeo Recebido]' : mediaType === 'document' ? '[Documento Recebido]' : '[Mensagem Recebida]';
+      const mediaUrl = message.fileURL || content?.fileURL || content?.url || content?.URL;
+      session.history.push({
+        id: messageId, sender: 'user', type: mediaType as any, content: text || fallback,
+        mediaUrl: mediaUrl || undefined, filename: content?.fileName || content?.filename || content?.docName,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      });
+      session.updatedAt = new Date().toISOString();
+      persistSession(ws, session);
+      if (!session.botPaused) await handleIncomingUserMessage(ws, session, text || fallback, true, getRequestBaseUrl(req));
+    })().catch((err) => console.error('[UazAPI webhook] Falha ao processar evento:', err));
+  });
+
   // =============================================
   // META WHATSAPP WEBHOOKS (Smart Global & Per-Workspace)
   // =============================================
@@ -2173,12 +2460,12 @@ async function startServer() {
   // =============================================
   app.post('/api/send-live', async (req: Request, res: Response) => {
     const ws = (req as WorkspaceRequest).workspace;
-    const { phoneNumber } = req.body;
+    const { phoneNumber, accountId } = req.body;
     if (!phoneNumber) {
       return res.status(400).json({ success: false, error: 'Número de telefone é obrigatório.' });
     }
     const cleanPhone = String(phoneNumber).replace(/\D/g, '');
-    const session = getOrCreateSession(ws, cleanPhone);
+    const session = getOrCreateSession(ws, cleanPhone, accountId);
     session.currentNodeId = null;
     session.waitingForInput = false;
 
@@ -2196,7 +2483,7 @@ async function startServer() {
       }
       res.json({
         success: true,
-        message: `Fluxo iniciado para ${cleanPhone} via WhatsApp Oficial!`,
+        message: `Fluxo iniciado para ${cleanPhone} via UazAPI.`,
         logEntry: lastLog,
       });
     } catch (err: any) {
@@ -2213,7 +2500,7 @@ async function startServer() {
     if (pauseBot) session.botPaused = true;
 
     const acc = ws.whatsappAccounts.find((a) => a.id === session.accountId);
-    const creds = acc ? { phoneNumberId: acc.phoneNumberId, accessToken: acc.accessToken } : undefined;
+    const creds = acc ? { id: acc.id, name: acc.name, phoneNumberId: acc.phoneNumberId, accessToken: acc.accessToken, uazapiToken: acc.uazapiToken } : undefined;
 
     try {
       let sendResult: any = { success: true };

@@ -38,7 +38,7 @@ export default function App() {
   const [hasErrors, setHasErrors] = useState(false);
   const [isMongoConnected, setIsMongoConnected] = useState(false);
 
-  // WhatsApp accounts state (NO fake numbers - comes strictly from backend/Meta)
+  // WhatsApp accounts state (each line is an isolated UazAPI instance)
   const [accounts, setAccounts] = useState<WhatsAppAccount[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string>('');
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
@@ -100,7 +100,7 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen w-screen bg-slate-50 text-slate-900 select-none overflow-hidden font-sans">
       <header className="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0 z-20">
-        {/* Zone 1: Brand + Real Meta Account Selector */}
+        {/* Zone 1: Brand + isolated WhatsApp account selector */}
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs">
@@ -124,7 +124,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('settings')}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold cursor-pointer transition-colors"
-              title="Nenhum número real da Meta conectado. Clique para configurar."
+              title="Nenhuma instância UazAPI conectada. Clique para configurar."
             >
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span className="hidden sm:inline">Nenhum número conectado</span>
@@ -225,7 +225,7 @@ export default function App() {
             }`}
           >
             <Settings className="w-3.5 h-3.5 text-slate-600" />
-            <span>Meta API</span>
+            <span>UazAPI</span>
           </button>
         </nav>
 
@@ -275,6 +275,7 @@ export default function App() {
           <MetaApiSettings
             onOpenLogs={() => setActiveTab('logs')}
             onAccountsUpdated={fetchAccounts}
+            activeAccountId={activeAccountId}
           />
         )}
       </main>

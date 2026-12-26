@@ -75,9 +75,13 @@ export interface WhatsAppAccount {
   phoneNumber: string; // Obtido diretamente da Meta API (display_phone_number)
   verifiedName?: string; // Nome verificado na Meta
   qualityRating?: string; // GREEN, YELLOW, RED
-  phoneNumberId: string; // Meta Phone Number ID
+  phoneNumberId: string; // Legacy Meta ID or UazAPI instance ID
   wabaId?: string; // WhatsApp Business Account ID
   accessToken?: string; // Token específico (ou usa o global do workspace)
+  provider?: 'uazapi' | 'meta';
+  uazapiInstanceId?: string;
+  uazapiToken?: string;
+  connectionStatus?: string;
   verifyToken?: string;
   isDefault?: boolean;
   isSyncedWithMeta?: boolean;
@@ -184,6 +188,14 @@ export interface MetaConfig {
   verifiedName?: string;
   qualityRating?: string;
   lastSyncedAt?: string;
+}
+
+export interface UazapiConfig {
+  serverUrl: string;
+  adminToken?: string;
+  hasAdminToken?: boolean;
+  maskedAdminToken?: string;
+  isConfigured?: boolean;
 }
 
 export interface R2Config {

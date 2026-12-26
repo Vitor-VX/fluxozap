@@ -68,6 +68,9 @@ export interface ApiLogEntry {
   endpoint: string;
   recipient?: string;
   sender?: string;
+  accountId?: string;
+  accountName?: string;
+  phoneNumberId?: string;
   messageType?: string;
   httpStatus?: number;
   success: boolean;
@@ -90,6 +93,10 @@ export interface WhatsAppAccount {
   phoneNumberId: string;
   wabaId?: string;
   accessToken?: string;
+  provider?: 'uazapi' | 'meta';
+  uazapiInstanceId?: string;
+  uazapiToken?: string;
+  connectionStatus?: string;
   verifyToken?: string;
   isDefault?: boolean;
   isSyncedWithMeta?: boolean;
