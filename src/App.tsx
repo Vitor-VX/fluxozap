@@ -275,7 +275,9 @@ export default function App() {
           <MetaApiSettings
             onOpenLogs={() => setActiveTab('logs')}
             onAccountsUpdated={fetchAccounts}
+            onOpenAccounts={() => setIsAccountModalOpen(true)}
             activeAccountId={activeAccountId}
+            activeAccount={activeAccount}
           />
         )}
       </main>

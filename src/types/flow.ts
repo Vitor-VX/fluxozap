@@ -82,6 +82,7 @@ export interface WhatsAppAccount {
   uazapiInstanceId?: string;
   uazapiToken?: string;
   connectionStatus?: string;
+  hasInstanceToken?: boolean;
   verifyToken?: string;
   isDefault?: boolean;
   isSyncedWithMeta?: boolean;
