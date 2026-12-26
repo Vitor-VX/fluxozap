@@ -26,7 +26,7 @@ import { EndNode } from './EndNode';
 import { NodeSidebar } from './NodeSidebar';
 import { NodeConfigPanel } from './NodeConfigPanel';
 import { NodeType, FlowNodeData } from '../../types/flow';
-import { Save, Check, RefreshCw, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
+import { Save, Check, Download, Upload, RefreshCw, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
 interface FlowEditorProps {
   onFlowSaved?: () => void;
@@ -45,6 +45,8 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [flowNotice, setFlowNotice] = useState('');
+  const importInputRef = React.useRef<HTMLInputElement>(null);
 
   // Define custom node types
   const nodeTypes = useMemo(
@@ -293,6 +295,57 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
     }
   };
 
+  const handleExportFlow = () => {
+    const startNode = nodes.find((n) => n.type === 'start');
+    const flow = {
+      format: 'fluxozap-flow',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      id: accountId ? `flow_${accountId}` : 'flow_main',
+      name: accountName ? `Fluxo - ${accountName}` : 'Fluxo WhatsApp',
+      triggerType: startNode?.data?.triggerType || 'all',
+      triggerKeywords: startNode?.data?.triggerKeywords || [],
+      nodes,
+      edges,
+    };
+    const blob = new Blob([JSON.stringify(flow, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(accountName || 'fluxozap-fluxo').replace(/[^a-z0-9_-]+/gi, '-').toLowerCase()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setFlowNotice('Funil exportado em JSON.');
+    window.setTimeout(() => setFlowNotice(''), 2500);
+  };
+
+  const handleImportFlow = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 5 * 1024 * 1024) throw new Error('O arquivo do funil excede o limite de 5 MB.');
+      const parsed = JSON.parse(await file.text());
+      const imported = parsed?.flow && typeof parsed.flow === 'object' ? parsed.flow : parsed;
+      if (!Array.isArray(imported?.nodes) || !Array.isArray(imported?.edges)) {
+        throw new Error('JSON inválido. O arquivo precisa conter os arrays "nodes" e "edges".');
+      }
+      const validNodes = imported.nodes.every((node: any) => node && typeof node.id === 'string' && typeof node.type === 'string');
+      const validEdges = imported.edges.every((edge: any) => edge && typeof edge.source === 'string' && typeof edge.target === 'string');
+      if (!validNodes || !validEdges) throw new Error('O arquivo contém nós ou conexões inválidos.');
+      setNodes(imported.nodes);
+      setEdges(imported.edges);
+      setSelectedNode(null);
+      setFlowNotice('Funil importado. Clique em “Salvar Fluxo” para gravá-lo nesta linha.');
+      window.setTimeout(() => setFlowNotice(''), 6000);
+    } catch (error: any) {
+      setFlowNotice(error.message || 'Não foi possível importar o funil.');
+      window.setTimeout(() => setFlowNotice(''), 6000);
+    }
+  };
+
   return (
     <div className="flex h-full w-full bg-slate-50 relative overflow-hidden">
       {/* Sidebar toolbox with available node types */}
@@ -317,6 +370,25 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
 
           {/* Floating Action Controls */}
           <Panel position="top-right" className="flex items-center gap-2 m-4">
+            <input ref={importInputRef} type="file" accept="application/json,.json" onChange={handleImportFlow} className="hidden" />
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 shadow-xs cursor-pointer"
+              title="Importar funil JSON"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Importar</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportFlow}
+              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 shadow-xs cursor-pointer"
+              title="Exportar funil JSON"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Exportar</span>
+            </button>
             <button
               type="button"
               onClick={handleSaveFlow}
@@ -339,6 +411,11 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
                 </>
               )}
             </button>
+            {flowNotice && (
+              <span className="absolute right-0 top-full mt-2 max-w-xs rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-medium text-slate-700 shadow-lg">
+                {flowNotice}
+              </span>
+            )}
           </Panel>
         </ReactFlow>
       </div>
