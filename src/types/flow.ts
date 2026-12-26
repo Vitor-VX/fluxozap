@@ -5,42 +5,87 @@ export type NodeType =
   | 'send_document'
   | 'send_audio'
   | 'send_video'
-  | 'xpag_payment'
   | 'wait_reply'
   | 'condition'
   | 'delay'
+  | 'xpag_payment'
   | 'end';
+
+export interface WorkspaceInfo {
+  slug: string;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  isPrivate?: boolean;
+  url: string;
+  webhookUrl: string;
+  xpagWebhookUrl: string;
+  createdAt: string;
+}
+
+export interface XpagConfig {
+  environment: 'sandbox' | 'production';
+  baseUrl: string;
+  chargeEndpoint: string;
+  apiKey: string;
+  secretKey?: string;
+  webhookSecret?: string;
+  defaultCurrency: 'MXN';
+  speiExpirationHours: number;
+  oxxoExpirationHours: number;
+  autoNotifyWhatsapp: boolean;
+  paidConfirmationMessage: string;
+}
+
+export interface XpagPayment {
+  id: string;
+  externalRef: string;
+  workspaceSlug: string;
+  phoneNumber: string;
+  accountId?: string;
+  method: 'SPEI' | 'OXXO';
+  amount: number;
+  currency: 'MXN';
+  description: string;
+  customerName?: string;
+  customerEmail?: string;
+  status: 'pending' | 'paid' | 'expired' | 'failed';
+  environment: 'sandbox' | 'production';
+  // SPEI details
+  clabe?: string;
+  bankName?: string;
+  beneficiary?: string;
+  // OXXO details
+  reference?: string;
+  barcode?: string;
+  barcodeUrl?: string;
+  voucherUrl?: string;
+  expiresAt?: string;
+  paidAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  nodeId?: string;
+  paidConfirmationMessage?: string;
+  rawResponse?: any;
+}
 
 export interface WhatsAppAccount {
   id: string; // ex: "acc_principal", "acc_vendas_2"
-  name: string; // ex: "Comercial / Vendas Principal"
-  phoneNumber: string; // ex: "+55 11 99999-9999"
+  name: string; // ex: "Comercial / Vendas"
+  phoneNumber: string; // Obtido diretamente da Meta API (display_phone_number)
+  verifiedName?: string; // Nome verificado na Meta
+  qualityRating?: string; // GREEN, YELLOW, RED
   phoneNumberId: string; // Meta Phone Number ID
   wabaId?: string; // WhatsApp Business Account ID
-  accessToken?: string; // Token específico (ou usa o global se vazio)
+  accessToken?: string; // Token específico (ou usa o global do workspace)
   verifyToken?: string;
-  ctwaDatasetId?: string; // Dataset de eventos CTWA vinculado à WABA
-  registrationStatus?: 'registered' | 'unknown';
-  provider?: 'uazapi';
-  uazapiInstanceId?: string;
-  uazapiToken?: string;
-  connectionStatus?: 'disconnected' | 'connecting' | 'connected' | 'hibernated' | string;
-  profileName?: string;
-  profilePicUrl?: string;
-  isBusiness?: boolean;
   isDefault?: boolean;
+  isSyncedWithMeta?: boolean;
+  lastSyncedAt?: string;
   color?: string; // Cor temática para crachá (emerald, blue, purple, amber, indigo, etc.)
   flow?: FlowDefinition; // Fluxo exclusivo deste número de WhatsApp
   createdAt: string;
   updatedAt: string;
-}
-
-export interface UazapiConfig {
-  serverUrl: string;
-  adminToken: string;
-  hasAdminToken?: boolean;
-  maskedAdminToken?: string;
-  isConfigured?: boolean;
 }
 
 export interface ApiCostAnalytics {
@@ -98,12 +143,7 @@ export interface FlowNodeData {
   text?: string;
   
   // Media node properties
-  mediaStorage?: 'meta' | 'r2';
-  mediaId?: string;
   mediaUrl?: string;
-  mediaMimeType?: string;
-  mediaSize?: number;
-  sendAsVoice?: boolean;
   caption?: string;
   filename?: string;
 
@@ -111,9 +151,6 @@ export interface FlowNodeData {
   variableName?: string;
   expectedType?: 'text' | 'number' | 'email';
   placeholder?: string;
-  waitReplyTimeoutEnabled?: boolean;
-  waitReplyTimeoutValue?: number;
-  waitReplyTimeoutUnit?: 'seconds' | 'minutes' | 'hours' | 'days' | 'months';
 
   // Condition node properties
   conditionVariable?: string;
@@ -122,27 +159,16 @@ export interface FlowNodeData {
 
   // Delay node properties
   delaySeconds?: number;
-  delayMode?: 'duration' | 'until';
-  delayValue?: number;
-  delayUnit?: 'seconds' | 'minutes' | 'hours' | 'days' | 'months';
-  delayUntil?: string;
 
-  // Optional durable delay before following this node's outgoing edge
-  nextDelayEnabled?: boolean;
-  nextDelayValue?: number;
-  nextDelayUnit?: 'seconds' | 'minutes' | 'hours' | 'days' | 'months';
-
-  // XPag Global payment block (Brazil and Mexico)
-  xpagMethod?: 'PIX' | 'SPEI' | 'OXXO';
-  xpagSpeiMode?: 'dynamic' | 'open';
-  xpagAmount?: string;
-  xpagPayerName?: string;
-  xpagPayerEmail?: string;
-  xpagPayerDocument?: string;
+  // Xpag Global Mexico payment properties
+  xpagMethod?: 'SPEI' | 'OXXO' | 'variable';
+  xpagMethodVariable?: string;
+  xpagAmount?: string; // ex: "499.00" or "{{valor}}"
   xpagDescription?: string;
-  xpagWaitForPayment?: boolean;
-  xpagVariablePrefix?: string;
-  xpagExpirationMinutes?: number;
+  xpagSpeiMessage?: string;
+  xpagOxxoMessage?: string;
+  xpagPaidMessage?: string;
+  xpagEmailVariable?: string;
 
   // Index signature for React Flow compatibility
   [key: string]: any;
@@ -150,11 +176,14 @@ export interface FlowNodeData {
 
 export interface MetaConfig {
   phoneNumberId: string;
-  displayPhoneNumber?: string;
   accessToken: string;
   wabaId: string;
   verifyToken: string;
   testPhoneNumber: string;
+  displayPhoneNumber?: string;
+  verifiedName?: string;
+  qualityRating?: string;
+  lastSyncedAt?: string;
 }
 
 export interface R2Config {
@@ -169,7 +198,6 @@ export interface ReferralData {
   isFromAd: boolean;
   sourceType?: 'ad' | 'post';
   sourceId?: string; // ad_id / post_id
-  ctwaClid?: string; // click id required for Meta business-messaging attribution
   sourceUrl?: string;
   headline?: string;
   body?: string;
@@ -193,10 +221,10 @@ export interface ChatMessage {
   timestamp: string;
   status?: 'sent' | 'delivered' | 'read' | 'failed';
   replyTo?: {
-    messageId: string;
+    id?: string;
     sender: 'bot' | 'user' | 'agent' | 'system';
+    type: string;
     content: string;
-    type: ChatMessage['type'];
   };
 }
 
@@ -209,15 +237,6 @@ export interface UserSession {
   currentNodeId: string | null;
   waitingForInput: boolean;
   waitingVariableName?: string;
-  waitingForPayment?: boolean;
-  waitingPaymentExternalId?: string;
-  waitingPaymentNodeId?: string;
-  waitingUntil?: string;
-  waitingNodeId?: string;
-  waitingNextNodeId?: string;
-  waitingKind?: 'delay' | 'reply_timeout' | 'node_delay';
-  waitingIsLiveWhatsApp?: boolean;
-  executionCheckpointVersion?: number;
   variables: Record<string, string>;
   history: ChatMessage[];
   updatedAt: string;
@@ -234,12 +253,11 @@ export interface UserSession {
 
   // Bot management
   botPaused?: boolean; // Human agent paused the automated bot
-  isBlocked?: boolean; // Bloqueado na linha correspondente pela Cloud API
-  blockedAt?: string;
+  isBlocked?: boolean;
   flowCompleted?: boolean;
   status?: 'active' | 'paused' | 'completed' | 'archived';
 
-  // Auto deletion rule (in days)
+  // Auto deletion rule (in days, e.g. 7 days)
   autoDeleteDays?: number;
   autoDeleteAt?: string;
 }
@@ -258,12 +276,9 @@ export interface FlowDefinition {
 export interface ApiLogEntry {
   id: string;
   timestamp: string;
-  type: 'outgoing_message' | 'incoming_webhook' | 'connection_test' | 'conversion_event' | 'ads_management' | 'ads_insights' | 'dataset' | 'xpag' | 'storage' | 'integration' | 'error';
+  type: 'outgoing_message' | 'incoming_webhook' | 'connection_test' | 'error';
   direction: 'outbound' | 'inbound';
   endpoint: string;
-  accountId?: string;
-  accountName?: string;
-  phoneNumberId?: string;
   recipient?: string;
   sender?: string;
   messageType?: string;
@@ -287,9 +302,10 @@ export interface MongoStatus {
   host?: string;
   pingMs?: number;
   documentsCount?: number;
-  modelName: string;
   collections?: string[];
   collectionCounts?: Record<string, number>;
+  modelName: string;
+  workspaceSlug?: string;
   error?: string;
   lastConnectedAt?: string;
 }

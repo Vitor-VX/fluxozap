@@ -5,11 +5,11 @@ import {
   MessageCircleQuestion,
   Clock,
   GitBranch,
+  Play,
   Plus,
   Mic,
   Video,
-  BadgeDollarSign,
-  CircleStop,
+  CreditCard,
 } from 'lucide-react';
 import { NodeType } from '../../types/flow';
 
@@ -30,7 +30,7 @@ export const NodeSidebar: React.FC<NodeSidebarProps> = ({ onAddNode }) => {
     {
       type: 'send_image' as NodeType,
       title: 'Enviar Imagem',
-      desc: 'Foto ou banner com upload direto para a Meta',
+      desc: 'Foto ou banner com upload direto para R2',
       icon: ImageIcon,
       color: 'bg-purple-600',
       lightColor: 'bg-purple-50 text-purple-700 border-purple-200',
@@ -60,17 +60,9 @@ export const NodeSidebar: React.FC<NodeSidebarProps> = ({ onAddNode }) => {
       lightColor: 'bg-amber-50 text-amber-700 border-amber-200',
     },
     {
-      type: 'xpag_payment' as NodeType,
-      title: 'Gerar Pagamento',
-      desc: 'Gera PIX, SPEI ou voucher OXXO pela XPag',
-      icon: BadgeDollarSign,
-      color: 'bg-violet-600',
-      lightColor: 'bg-violet-50 text-violet-700 border-violet-200',
-    },
-    {
       type: 'wait_reply' as NodeType,
       title: 'Aguardar Resposta',
-      desc: 'Espera uma resposta e pode seguir por timeout',
+      desc: 'Pausa o bot até o cliente responder e salva na variável',
       icon: MessageCircleQuestion,
       color: 'bg-emerald-600',
       lightColor: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -78,7 +70,7 @@ export const NodeSidebar: React.FC<NodeSidebarProps> = ({ onAddNode }) => {
     {
       type: 'delay' as NodeType,
       title: 'Tempo de Espera',
-      desc: 'Agenda a retomada mesmo após reiniciar o servidor',
+      desc: 'Simula digitação humana ou pausa programada',
       icon: Clock,
       color: 'bg-slate-700',
       lightColor: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -92,12 +84,12 @@ export const NodeSidebar: React.FC<NodeSidebarProps> = ({ onAddNode }) => {
       lightColor: 'bg-orange-50 text-orange-700 border-orange-200',
     },
     {
-      type: 'end' as NodeType,
-      title: 'Finalizar Funil',
-      desc: 'Encerra a execução e impede reinício automático',
-      icon: CircleStop,
-      color: 'bg-rose-600',
-      lightColor: 'bg-rose-50 text-rose-700 border-rose-200',
+      type: 'xpag_payment' as NodeType,
+      title: 'Pagamento México (Xpag)',
+      desc: 'Gera SPEI (CLABE) ou boleto OXXO pela Xpag Global',
+      icon: CreditCard,
+      color: 'bg-emerald-700',
+      lightColor: 'bg-emerald-50 text-emerald-800 border-emerald-200',
     },
   ];
 
@@ -106,7 +98,7 @@ export const NodeSidebar: React.FC<NodeSidebarProps> = ({ onAddNode }) => {
       <div className="p-4 border-b border-slate-100">
         <h3 className="text-sm font-bold text-slate-900">Blocos de Construção</h3>
         <p className="text-xs text-slate-500 mt-0.5">
-          Arraste para o canvas ou clique para adicionar
+          Clique em um bloco para adicionar ao fluxo do WhatsApp
         </p>
       </div>
 
@@ -117,13 +109,8 @@ export const NodeSidebar: React.FC<NodeSidebarProps> = ({ onAddNode }) => {
             <button
               key={item.type}
               type="button"
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.setData('application/reactflow', item.type);
-                event.dataTransfer.effectAllowed = 'move';
-              }}
               onClick={() => onAddNode(item.type)}
-              className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:shadow-xs active:cursor-grabbing transition-all bg-white group flex items-start gap-3 cursor-grab"
+              className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:shadow-xs transition-all bg-white group flex items-start gap-3 cursor-pointer"
             >
               <div
                 className={`w-8 h-8 rounded-lg text-white flex items-center justify-center shrink-0 ${item.color} shadow-xs group-hover:scale-105 transition-transform`}
@@ -146,6 +133,16 @@ export const NodeSidebar: React.FC<NodeSidebarProps> = ({ onAddNode }) => {
         })}
       </div>
 
+      <div className="p-3.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600">
+        <p className="font-semibold text-slate-800 flex items-center gap-1.5 mb-1">
+          <Play className="w-3 h-3 text-emerald-600 fill-current" />
+          Dica do Fluxo
+        </p>
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          Ligue a saída verde de um bloco à entrada do próximo para criar a sequência de mensagens. Use{' '}
+          <strong className="text-teal-700 font-semibold">Aguardar Resposta</strong> para capturar respostas dos usuários.
+        </p>
+      </div>
     </div>
   );
 };

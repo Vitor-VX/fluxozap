@@ -1,137 +1,151 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { S3Client, PutObjectCommand, HeadBucketCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, HeadBucketCommand } from '@aws-sdk/client-s3';
 import { R2Config } from '../types/flow';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DATA_DIR = path.resolve(__dirname, '../../data');
+const WORKSPACES_DIR = path.join(DATA_DIR, 'workspaces');
 const UPLOADS_DIR = path.resolve(__dirname, '../../uploads');
-const R2_CONFIG_FILE = path.join(DATA_DIR, 'r2_config.json');
-const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
-
-export interface SavedIncomingMedia {
-  url?: string;
-  mimeType: string;
-  filename: string;
-  size: number;
-  rejectedReason?: string;
-}
-
-async function readResponseWithLimit(response: Response, maxBytes: number): Promise<Buffer> {
-  const declaredSize = Number(response.headers.get('content-length') || 0);
-  if (declaredSize > maxBytes) {
-    throw new Error(`MEDIA_TOO_LARGE:${declaredSize}`);
-  }
-
-  if (!response.body) return Buffer.alloc(0);
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new Error(`MEDIA_TOO_LARGE:${total}`);
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
-}
 
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
+interface WorkspaceR2State {
+  slug: string;
+  config: R2Config;
+  s3Client: S3Client | null;
+}
+
 class R2StorageService {
-  private config: R2Config = {
-    accountId: process.env.R2_ACCOUNT_ID || '',
-    accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
-    bucketName: process.env.R2_BUCKET_NAME || '',
-    publicUrl: process.env.R2_PUBLIC_URL || '',
-  };
+  private states: Map<string, WorkspaceR2State> = new Map();
 
-  private s3Client: S3Client | null = null;
-
-  constructor() {
-    this.loadConfig();
-    this.initS3Client();
+  private getConfigFile(slug: string): string {
+    const dir = path.join(WORKSPACES_DIR, slug);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return path.join(dir, 'r2_config.json');
   }
 
-  private loadConfig() {
-    if (fs.existsSync(R2_CONFIG_FILE)) {
+  private getState(slug: string = 'default'): WorkspaceR2State {
+    const safeSlug = slug || 'default';
+    let state = this.states.get(safeSlug);
+    if (!state) {
+      state = {
+        slug: safeSlug,
+        config: {
+          accountId: safeSlug === 'default' ? process.env.R2_ACCOUNT_ID || '' : '',
+          accessKeyId: safeSlug === 'default' ? process.env.R2_ACCESS_KEY_ID || '' : '',
+          secretAccessKey: safeSlug === 'default' ? process.env.R2_SECRET_ACCESS_KEY || '' : '',
+          bucketName: safeSlug === 'default' ? process.env.R2_BUCKET_NAME || '' : '',
+          publicUrl: safeSlug === 'default' ? process.env.R2_PUBLIC_URL || '' : '',
+        },
+        s3Client: null,
+      };
+      this.loadConfig(state);
+      this.initS3ClientForState(state);
+      this.states.set(safeSlug, state);
+    }
+    return state;
+  }
+
+  private loadConfig(state: WorkspaceR2State) {
+    const cfgFile = this.getConfigFile(state.slug);
+    const legacyFile = path.join(DATA_DIR, 'r2_config.json');
+    const source = fs.existsSync(cfgFile)
+      ? cfgFile
+      : state.slug === 'default' && fs.existsSync(legacyFile)
+      ? legacyFile
+      : null;
+
+    if (source) {
       try {
-        const saved = JSON.parse(fs.readFileSync(R2_CONFIG_FILE, 'utf-8'));
-        this.config = { ...this.config, ...saved };
+        const saved = JSON.parse(fs.readFileSync(source, 'utf-8'));
+        state.config = { ...state.config, ...saved };
       } catch (err) {
-        console.error('Error reading R2 config file:', err);
+        console.error(`[R2:${state.slug}] Error reading R2 config file:`, err);
       }
     }
   }
 
-  private saveConfig() {
+  private saveConfig(state: WorkspaceR2State) {
     try {
-      fs.writeFileSync(R2_CONFIG_FILE, JSON.stringify(this.config, null, 2));
+      fs.writeFileSync(this.getConfigFile(state.slug), JSON.stringify(state.config, null, 2));
     } catch (err) {
-      console.error('Error saving R2 config file:', err);
+      console.error(`[R2:${state.slug}] Error saving R2 config file:`, err);
     }
   }
 
-  public initS3Client() {
+  private initS3ClientForState(state: WorkspaceR2State) {
     if (
-      this.config.accountId &&
-      this.config.accessKeyId &&
-      this.config.secretAccessKey &&
-      this.config.bucketName
+      state.config.accountId &&
+      state.config.accessKeyId &&
+      state.config.secretAccessKey &&
+      state.config.bucketName
     ) {
       try {
-        this.s3Client = new S3Client({
+        state.s3Client = new S3Client({
           region: 'auto',
-          endpoint: `https://${this.config.accountId}.r2.cloudflarestorage.com`,
+          endpoint: `https://${state.config.accountId}.r2.cloudflarestorage.com`,
           credentials: {
-            accessKeyId: this.config.accessKeyId,
-            secretAccessKey: this.config.secretAccessKey,
+            accessKeyId: state.config.accessKeyId,
+            secretAccessKey: state.config.secretAccessKey,
           },
         });
-        console.log('[Cloudflare R2] Cliente S3 configurado para o bucket:', this.config.bucketName);
+        console.log(`[Cloudflare R2:${state.slug}] Bucket configurado:`, state.config.bucketName);
       } catch (err) {
-        console.error('[Cloudflare R2] Erro ao instanciar S3Client:', err);
-        this.s3Client = null;
+        console.error(`[Cloudflare R2:${state.slug}] Erro ao instanciar S3Client:`, err);
+        state.s3Client = null;
       }
     } else {
-      this.s3Client = null;
+      state.s3Client = null;
     }
   }
 
-  public getConfig(): R2Config & { isConfigured: boolean; maskedSecret: string } {
+  public initS3Client(slug: string = 'default') {
+    this.initS3ClientForState(this.getState(slug));
+  }
+
+  public getConfig(slug: string = 'default'): R2Config & { isConfigured: boolean; maskedSecret: string } {
+    const state = this.getState(slug);
     return {
-      ...this.config,
-      isConfigured: Boolean(this.s3Client),
-      maskedSecret: this.config.secretAccessKey
-        ? `${this.config.secretAccessKey.substring(0, 4)}••••••••${this.config.secretAccessKey.slice(-4)}`
+      ...state.config,
+      secretAccessKey: '',
+      isConfigured: Boolean(state.s3Client),
+      maskedSecret: state.config.secretAccessKey
+        ? `${state.config.secretAccessKey.substring(0, 4)}••••••••${state.config.secretAccessKey.slice(-4)}`
         : '',
     };
   }
 
-  public updateConfig(newConfig: Partial<R2Config>) {
-    this.config = {
-      accountId: newConfig.accountId?.trim() ?? this.config.accountId,
-      accessKeyId: newConfig.accessKeyId?.trim() ?? this.config.accessKeyId,
-      secretAccessKey: newConfig.secretAccessKey?.trim() ?? this.config.secretAccessKey,
-      bucketName: newConfig.bucketName?.trim() ?? this.config.bucketName,
-      publicUrl: newConfig.publicUrl?.trim() ?? this.config.publicUrl,
-    };
-    this.saveConfig();
-    this.initS3Client();
+  public getRawConfig(slug: string = 'default'): R2Config {
+    return { ...this.getState(slug).config };
   }
 
-  public async testConnection(): Promise<{ success: boolean; message: string }> {
-    if (!this.s3Client || !this.config.bucketName) {
+  public updateConfig(newConfig: Partial<R2Config>, slug: string = 'default') {
+    const state = this.getState(slug);
+    state.config = {
+      accountId: newConfig.accountId !== undefined ? newConfig.accountId.trim() : state.config.accountId,
+      accessKeyId: newConfig.accessKeyId !== undefined ? newConfig.accessKeyId.trim() : state.config.accessKeyId,
+      secretAccessKey:
+        newConfig.secretAccessKey && newConfig.secretAccessKey.trim()
+          ? newConfig.secretAccessKey.trim()
+          : state.config.secretAccessKey,
+      bucketName: newConfig.bucketName !== undefined ? newConfig.bucketName.trim() : state.config.bucketName,
+      publicUrl: newConfig.publicUrl !== undefined ? newConfig.publicUrl.trim() : state.config.publicUrl,
+    };
+    this.saveConfig(state);
+    this.initS3ClientForState(state);
+  }
+
+  public async testConnection(slug: string = 'default'): Promise<{ success: boolean; message: string }> {
+    const state = this.getState(slug);
+    if (!state.s3Client || !state.config.bucketName) {
       return {
         success: false,
         message: 'Preencha Account ID, Access Key ID, Secret Access Key e Bucket Name do Cloudflare R2.',
@@ -139,11 +153,11 @@ class R2StorageService {
     }
 
     try {
-      const command = new HeadBucketCommand({ Bucket: this.config.bucketName });
-      await this.s3Client.send(command);
+      const command = new HeadBucketCommand({ Bucket: state.config.bucketName });
+      await state.s3Client.send(command);
       return {
         success: true,
-        message: `Conexão com Cloudflare R2 estabelecida com sucesso! Bucket "${this.config.bucketName}" acessível.`,
+        message: `Conexão com Cloudflare R2 estabelecida com sucesso! Bucket "${state.config.bucketName}" acessível.`,
       };
     } catch (err: any) {
       return {
@@ -153,113 +167,62 @@ class R2StorageService {
     }
   }
 
-  /**
-   * Upload buffer to Cloudflare R2 (or fallback to local /uploads if R2 not configured)
-   */
   public async uploadFile(
     fileBuffer: Buffer,
     filename: string,
     mimeType: string,
-    options: { allowLocalFallback?: boolean } = {}
-  ): Promise<{ url: string; storageType: 'r2' | 'local'; filename: string }> {
-    if (fileBuffer.length > MAX_MEDIA_BYTES) {
-      throw new Error('O arquivo excede o limite máximo de 100 MB.');
-    }
+    slug: string = 'default'
+  ): Promise<{ url: string; storageType: 'r2' | 'local'; storage: 'r2' | 'local'; filename: string }> {
+    const state = this.getState(slug);
     const cleanFilename = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
 
-    // If R2 is configured and active, upload to Cloudflare R2
-    if (this.s3Client && this.config.bucketName) {
+    if (state.s3Client && state.config.bucketName) {
       try {
-        const key = `whatsapp-media/${cleanFilename}`;
+        const key = `${state.slug}/whatsapp-media/${cleanFilename}`;
         const command = new PutObjectCommand({
-          Bucket: this.config.bucketName,
+          Bucket: state.config.bucketName,
           Key: key,
           Body: fileBuffer,
           ContentType: mimeType,
         });
 
-        await this.s3Client.send(command);
+        await state.s3Client.send(command);
 
-        // Generate public URL
         let publicUrl = '';
-        if (this.config.publicUrl) {
-          const base = this.config.publicUrl.replace(/\/+$/, '');
+        if (state.config.publicUrl) {
+          const base = state.config.publicUrl.replace(/\/+$/, '');
           publicUrl = `${base}/${key}`;
         } else {
-          publicUrl = `https://${this.config.bucketName}.${this.config.accountId}.r2.cloudflarestorage.com/${key}`;
+          publicUrl = `https://${state.config.bucketName}.${state.config.accountId}.r2.cloudflarestorage.com/${key}`;
         }
 
-        console.log(`[Cloudflare R2] Arquivo enviado com sucesso: ${cleanFilename} -> ${publicUrl}`);
-        return { url: publicUrl, storageType: 'r2', filename: cleanFilename };
+        console.log(`[Cloudflare R2:${state.slug}] Enviado: ${cleanFilename} -> ${publicUrl}`);
+        return { url: publicUrl, storageType: 'r2', storage: 'r2', filename: cleanFilename };
       } catch (err) {
-        if (options.allowLocalFallback === false) {
-          const reason = err instanceof Error ? err.message : 'erro desconhecido';
-          throw new Error(`Falha ao enviar o arquivo para o Cloudflare R2: ${reason}`);
-        }
-        console.error('[Cloudflare R2] Erro no upload para R2, usando fallback local:', err);
+        console.error(`[Cloudflare R2:${state.slug}] Erro no upload, usando fallback local:`, err);
       }
     }
 
-    if (options.allowLocalFallback === false) {
-      throw new Error('Cloudflare R2 não está configurado. Salve e teste as credenciais antes do upload.');
+    const wsUploadDir = path.join(UPLOADS_DIR, state.slug);
+    if (!fs.existsSync(wsUploadDir)) {
+      fs.mkdirSync(wsUploadDir, { recursive: true });
     }
-
-    // Fallback: save to local /uploads directory
-    const localPath = path.join(UPLOADS_DIR, cleanFilename);
+    const localPath = path.join(wsUploadDir, cleanFilename);
     fs.writeFileSync(localPath, fileBuffer);
-    const localUrl = `/uploads/${cleanFilename}`;
-    console.log(`[Local Storage] Arquivo salvo localmente: ${cleanFilename} -> ${localUrl}`);
-    return { url: localUrl, storageType: 'local', filename: cleanFilename };
+    const localUrl = `/uploads/${state.slug}/${cleanFilename}`;
+    console.log(`[Local Storage:${state.slug}] Salvo localmente: ${localUrl}`);
+    return { url: localUrl, storageType: 'local', storage: 'local', filename: cleanFilename };
   }
 
-  /** Reads an existing legacy R2 URL without making it public or saving another copy. */
-  public async readExistingFile(
-    fileUrl: string
-  ): Promise<{ buffer: Buffer; mimeType: string; filename: string } | null> {
-    if (!this.s3Client || !this.config.bucketName || !fileUrl) return null;
-    try {
-      const parsed = new URL(fileUrl);
-      const configuredPublicOrigin = this.config.publicUrl
-        ? new URL(this.config.publicUrl).origin
-        : '';
-      const defaultR2Host = `${this.config.bucketName}.${this.config.accountId}.r2.cloudflarestorage.com`;
-      if (parsed.origin !== configuredPublicOrigin && parsed.host !== defaultR2Host) return null;
-      const key = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
-      if (!key) return null;
-
-      const response = await this.s3Client.send(new GetObjectCommand({
-        Bucket: this.config.bucketName,
-        Key: key,
-      }));
-      const declaredSize = Number(response.ContentLength || 0);
-      if (declaredSize > MAX_MEDIA_BYTES) throw new Error('O arquivo excede o limite máximo de 100 MB.');
-      if (!response.Body) return null;
-      const bytes = await response.Body.transformToByteArray();
-      if (bytes.byteLength > MAX_MEDIA_BYTES) throw new Error('O arquivo excede o limite máximo de 100 MB.');
-      return {
-        buffer: Buffer.from(bytes),
-        mimeType: response.ContentType || 'application/octet-stream',
-        filename: path.basename(key) || 'arquivo',
-      };
-    } catch (err) {
-      console.error('[Cloudflare R2] Não foi possível ler a mídia legada para envio direto à Meta:', err);
-      return null;
-    }
-  }
-
-  /**
-   * Downloads incoming WhatsApp media (audio, voice, image, document, video) from Meta API
-   * and saves it permanently to Cloudflare R2 or local storage
-   */
   public async downloadAndSaveMetaMedia(
     mediaId: string,
     accessToken: string,
-    suggestedFilename?: string
-  ): Promise<SavedIncomingMedia | null> {
+    suggestedFilename?: string,
+    slug: string = 'default'
+  ): Promise<{ url: string; mimeType: string; filename: string; size: number } | null> {
     if (!mediaId || !accessToken) return null;
 
     try {
-      // 1. Get media URL from Meta Graph API
       const metaInfoRes = await fetch(`https://graph.facebook.com/v21.0/${mediaId}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
@@ -272,21 +235,9 @@ class R2StorageService {
       const mediaInfo = await metaInfoRes.json();
       const downloadUrl = mediaInfo.url;
       const mimeType = mediaInfo.mime_type || 'application/octet-stream';
-      const declaredSize = Number(mediaInfo.file_size || 0);
-
-      if (declaredSize > MAX_MEDIA_BYTES) {
-        console.warn(`[Meta Media] Arquivo ${mediaId} ignorado: ${declaredSize} bytes excedem 100 MB.`);
-        return {
-          mimeType,
-          filename: suggestedFilename || `media_${mediaId}`,
-          size: declaredSize,
-          rejectedReason: 'Arquivo recebido excede o limite máximo de 100 MB.',
-        };
-      }
 
       if (!downloadUrl) return null;
 
-      // 2. Download the binary stream with auth header
       const binaryRes = await fetch(downloadUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
@@ -296,24 +247,9 @@ class R2StorageService {
         return null;
       }
 
-      let buffer: Buffer;
-      try {
-        buffer = await readResponseWithLimit(binaryRes, MAX_MEDIA_BYTES);
-      } catch (err: any) {
-        if (String(err?.message || '').startsWith('MEDIA_TOO_LARGE:')) {
-          const detectedSize = Number(String(err.message).split(':')[1] || 0);
-          console.warn(`[Meta Media] Download ${mediaId} interrompido ao ultrapassar 100 MB.`);
-          return {
-            mimeType,
-            filename: suggestedFilename || `media_${mediaId}`,
-            size: detectedSize,
-            rejectedReason: 'Arquivo recebido excede o limite máximo de 100 MB.',
-          };
-        }
-        throw err;
-      }
+      const arrayBuffer = await binaryRes.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
 
-      // Deduce file extension
       let ext = 'bin';
       if (mimeType.includes('image/jpeg')) ext = 'jpg';
       else if (mimeType.includes('image/png')) ext = 'png';
@@ -325,7 +261,7 @@ class R2StorageService {
       else if (mimeType.includes('pdf')) ext = 'pdf';
 
       const filename = suggestedFilename || `media_${mediaId}.${ext}`;
-      const uploadResult = await this.uploadFile(buffer, filename, mimeType);
+      const uploadResult = await this.uploadFile(buffer, filename, mimeType, slug);
 
       return {
         url: uploadResult.url,
