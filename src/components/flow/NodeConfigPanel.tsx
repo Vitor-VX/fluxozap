@@ -145,7 +145,7 @@ export const NodeConfigPanel: React.FC<NodeConfigPanelProps> = ({
           />
         </div>
 
-        {selectedNode.type !== 'start' && selectedNode.type !== 'delay' && selectedNode.type !== 'end' && (
+        {selectedNode.type !== 'delay' && selectedNode.type !== 'end' && (
           <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 space-y-3">
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input
