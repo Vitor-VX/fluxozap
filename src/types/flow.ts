@@ -156,6 +156,9 @@ export interface FlowNodeData {
   variableName?: string;
   expectedType?: 'text' | 'number' | 'email';
   placeholder?: string;
+  waitReplyTimeoutEnabled?: boolean;
+  waitReplyTimeoutValue?: number;
+  waitReplyTimeoutUnit?: 'seconds' | 'minutes' | 'hours' | 'days' | 'months';
 
   // Condition node properties
   conditionVariable?: string;
@@ -164,6 +167,15 @@ export interface FlowNodeData {
 
   // Delay node properties
   delaySeconds?: number;
+  delayMode?: 'duration' | 'until';
+  delayValue?: number;
+  delayUnit?: 'seconds' | 'minutes' | 'hours' | 'days' | 'months';
+  delayUntil?: string;
+
+  // Durable delay before the next block (available on message/media/condition/payment blocks)
+  nextDelayEnabled?: boolean;
+  nextDelayValue?: number;
+  nextDelayUnit?: 'seconds' | 'minutes' | 'hours' | 'days' | 'months';
 
   // Xpag Global Mexico payment properties
   xpagMethod?: 'SPEI' | 'OXXO' | 'variable';

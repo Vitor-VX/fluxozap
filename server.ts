@@ -446,6 +446,63 @@ function evaluateCondition(value: string, operator: string, expected: string): b
   return val.includes(exp);
 }
 
+type DurableWaitKind = 'delay' | 'reply_timeout' | 'node_delay';
+type DelayUnit = 'seconds' | 'minutes' | 'hours' | 'days' | 'months';
+
+function addDelay(base: Date, value: number, unit: DelayUnit): Date {
+  const multipliers: Record<DelayUnit, number> = {
+    seconds: 1000,
+    minutes: 60 * 1000,
+    hours: 60 * 60 * 1000,
+    days: 24 * 60 * 60 * 1000,
+    months: 30 * 24 * 60 * 60 * 1000,
+  };
+  return new Date(base.getTime() + Math.max(1, Number(value) || 1) * multipliers[unit]);
+}
+
+function clearDurableWait(session: SessionData) {
+  session.waitingUntil = undefined;
+  session.waitingNodeId = undefined;
+  session.waitingNextNodeId = undefined;
+  session.waitingKind = undefined;
+  session.waitingIsLiveWhatsApp = undefined;
+}
+
+function scheduleDurableWait(
+  session: SessionData,
+  node: any,
+  kind: DurableWaitKind,
+  isLiveWhatsApp: boolean,
+  nextNodeId?: string
+) {
+  const data = node?.data || {};
+  let dueAt: Date;
+  if (kind === 'delay' && data.delayMode === 'until' && data.delayUntil) {
+    const parsed = new Date(data.delayUntil);
+    dueAt = Number.isNaN(parsed.getTime())
+      ? addDelay(new Date(), data.delayValue ?? data.delaySeconds ?? 2, data.delayUnit || 'seconds')
+      : parsed;
+  } else if (kind === 'reply_timeout') {
+    dueAt = addDelay(new Date(), data.waitReplyTimeoutValue || 15, data.waitReplyTimeoutUnit || 'minutes');
+  } else if (kind === 'node_delay') {
+    dueAt = addDelay(new Date(), data.nextDelayValue || 1, data.nextDelayUnit || 'seconds');
+  } else {
+    dueAt = addDelay(new Date(), data.delayValue ?? data.delaySeconds ?? 2, data.delayUnit || 'seconds');
+  }
+  session.waitingUntil = dueAt.toISOString();
+  session.waitingNodeId = node.id;
+  session.waitingNextNodeId = nextNodeId;
+  session.waitingKind = kind;
+  session.waitingIsLiveWhatsApp = isLiveWhatsApp;
+  session.updatedAt = new Date().toISOString();
+}
+
+function scheduleNextNodeDelay(session: SessionData, node: any, nextNodeId: string, isLiveWhatsApp: boolean): boolean {
+  if (!node?.data?.nextDelayEnabled || !nextNodeId) return false;
+  scheduleDurableWait(session, node, 'node_delay', isLiveWhatsApp, nextNodeId);
+  return true;
+}
+
 async function runFlowStep(
   ws: WorkspaceState,
   session: SessionData,
@@ -453,6 +510,12 @@ async function runFlowStep(
   publicBaseUrl: string = ''
 ): Promise<{ executionErrors: string[]; lastLog?: ApiLogEntry }> {
   if (session.botPaused) {
+    return { executionErrors: [] };
+  }
+
+  // Durable waits are resumed by the scheduler; do not hold an HTTP request
+  // or an in-memory Promise open for minutes or days.
+  if (session.waitingUntil && session.waitingKind) {
     return { executionErrors: [] };
   }
 
@@ -783,14 +846,16 @@ async function runFlowStep(
     } else if (currentNode.type === 'wait_reply') {
       session.waitingForInput = true;
       session.waitingVariableName = currentNode.data.variableName || 'user_reply';
+        if (currentNode.data.waitReplyTimeoutEnabled) {
+          scheduleDurableWait(session, currentNode, 'reply_timeout', isLiveWhatsApp);
+        }
       session.updatedAt = new Date().toISOString();
       persistSession(ws, session);
       return { executionErrors, lastLog };
     } else if (currentNode.type === 'delay') {
-      const seconds = (currentNode.data as any)?.delaySeconds || 2;
-      if (seconds > 0) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(seconds * 1000, 5000)));
-      }
+        scheduleDurableWait(session, currentNode, 'delay', isLiveWhatsApp);
+        persistSession(ws, session);
+        return { executionErrors, lastLog };
     }
 
     const outgoingEdge = selectedSourceHandle
@@ -799,6 +864,10 @@ async function runFlowStep(
       : edges.find((e: any) => e.source === currentNode.id);
 
     if (outgoingEdge) {
+      if (scheduleNextNodeDelay(session, currentNode, outgoingEdge.target, isLiveWhatsApp)) {
+        persistSession(ws, session);
+        return { executionErrors, lastLog };
+      }
       session.currentNodeId = outgoingEdge.target;
     } else {
       session.currentNodeId = null;
@@ -868,6 +937,14 @@ async function handleIncomingUserMessage(
     return { executionErrors: [] };
   }
 
+  // A message received while a durable delay is active must not restart the
+  // funnel or skip the scheduled block. It is still recorded in the history.
+  if (session.waitingKind === 'delay' || session.waitingKind === 'node_delay') {
+    session.updatedAt = new Date().toISOString();
+    persistSession(ws, session);
+    return { executionErrors: [] };
+  }
+
   const { flow: activeFlow } = getActiveFlowForSession(ws, session);
   const nodes = activeFlow?.nodes || [];
   const edges = activeFlow?.edges || [];
@@ -879,9 +956,15 @@ async function handleIncomingUserMessage(
       session.variables[varName] = userMessageText;
       session.waitingForInput = false;
       session.waitingVariableName = undefined;
+      clearDurableWait(session);
 
-      const outgoingEdge = edges.find((e: any) => e.source === currentNode.id);
+      const outgoingEdge = edges.find((e: any) => e.source === currentNode.id && e.sourceHandle === 'answered') ||
+        edges.find((e: any) => e.source === currentNode.id && !e.sourceHandle);
       if (outgoingEdge) {
+        if (scheduleNextNodeDelay(session, currentNode, outgoingEdge.target, isLiveWhatsApp)) {
+          persistSession(ws, session);
+          return { executionErrors: [] };
+        }
         session.currentNodeId = outgoingEdge.target;
         return await runFlowStep(ws, session, isLiveWhatsApp, publicBaseUrl);
       } else {
@@ -917,6 +1000,73 @@ async function handleIncomingUserMessage(
   session.waitingForInput = false;
   session.flowCompleted = false;
   return await runFlowStep(ws, session, isLiveWhatsApp, publicBaseUrl);
+}
+
+const durableWaitResumeLocks = new Set<string>();
+
+async function resumeDurableWait(ws: WorkspaceState, session: SessionData): Promise<void> {
+  if (!session.waitingUntil || !session.waitingKind || !session.waitingNodeId) return;
+  if (new Date(session.waitingUntil).getTime() > Date.now()) return;
+
+  const lockKey = `${ws.slug}:${session.accountId || 'default'}:${session.phoneNumber}`;
+  if (durableWaitResumeLocks.has(lockKey)) return;
+  durableWaitResumeLocks.add(lockKey);
+  try {
+    const { flow: activeFlow } = getActiveFlowForSession(ws, session);
+    const waitNodeId = session.waitingNodeId;
+    const waitKind = session.waitingKind;
+    const isLiveWhatsApp = session.waitingIsLiveWhatsApp ?? true;
+    let nextNodeId = session.waitingNextNodeId;
+    if (waitKind !== 'node_delay') {
+      const sourceHandle = waitKind === 'reply_timeout' ? 'timeout' : 'completed';
+      const edge = (activeFlow?.edges || []).find(
+        (item: any) => item.source === waitNodeId && item.sourceHandle === sourceHandle
+      ) || (waitKind === 'delay'
+        ? (activeFlow?.edges || []).find((item: any) => item.source === waitNodeId && !item.sourceHandle)
+        : undefined);
+      nextNodeId = edge?.target;
+    }
+
+    if (waitKind === 'reply_timeout') {
+      session.waitingForInput = false;
+      session.waitingVariableName = undefined;
+      session.history.push({
+        id: `timeout_${Date.now()}`,
+        sender: 'system',
+        type: 'info',
+        content: 'O prazo para resposta terminou; continuando pela saída Tempo esgotado.',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      });
+    }
+    clearDurableWait(session);
+    session.currentNodeId = nextNodeId || null;
+    session.flowCompleted = !nextNodeId;
+    session.updatedAt = new Date().toISOString();
+    persistSession(ws, session);
+    if (nextNodeId) {
+      await runFlowStep(ws, session, isLiveWhatsApp, process.env.PUBLIC_BASE_URL || '');
+    }
+  } catch (error) {
+    console.error(`[Flow:${ws.slug}] Error resuming durable wait:`, error);
+  } finally {
+    durableWaitResumeLocks.delete(lockKey);
+  }
+}
+
+function startDurableWaitScheduler() {
+  const tick = async () => {
+    for (const slug of workspaceManager.getAllKnownSlugs()) {
+      const ws = workspaceManager.getWorkspace(slug);
+      for (const session of ws.sessions.values()) {
+        if (session.waitingUntil && session.waitingKind) {
+          await resumeDurableWait(ws, session);
+        }
+      }
+    }
+  };
+  const timer = setInterval(() => { void tick(); }, 5000);
+  timer.unref?.();
+  void tick();
 }
 
 async function processMetaWebhookPayload(
@@ -2772,6 +2922,8 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   }
+
+  startDurableWaitScheduler();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running at http://0.0.0.0:${PORT}`);

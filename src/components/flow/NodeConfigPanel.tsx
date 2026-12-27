@@ -145,6 +145,53 @@ export const NodeConfigPanel: React.FC<NodeConfigPanelProps> = ({
           />
         </div>
 
+        {selectedNode.type !== 'start' && selectedNode.type !== 'delay' && selectedNode.type !== 'end' && (
+          <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 space-y-3">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(data.nextDelayEnabled)}
+                onChange={(e) => onUpdateData(selectedNode.id, { nextDelayEnabled: e.target.checked })}
+                className="mt-0.5 w-4 h-4 accent-indigo-600"
+              />
+              <span>
+                <strong className="block text-indigo-950">Aguardar antes do próximo bloco</strong>
+                <span className="text-[10px] text-indigo-700 leading-relaxed">
+                  Agenda a continuação de forma persistente, mesmo se o servidor reiniciar.
+                </span>
+              </span>
+            </label>
+            {data.nextDelayEnabled && (
+              <div className="grid grid-cols-[1fr_1.35fr] gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Tempo</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={data.nextDelayValue || 1}
+                    onChange={(e) => onUpdateData(selectedNode.id, { nextDelayValue: Math.max(1, Number(e.target.value) || 1) })}
+                    className="w-full px-3 py-2 border border-indigo-200 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Unidade</label>
+                  <select
+                    value={data.nextDelayUnit || 'seconds'}
+                    onChange={(e) => onUpdateData(selectedNode.id, { nextDelayUnit: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-indigo-200 rounded-lg bg-white"
+                  >
+                    <option value="seconds">Segundos</option>
+                    <option value="minutes">Minutos</option>
+                    <option value="hours">Horas</option>
+                    <option value="days">Dias</option>
+                    <option value="months">Meses</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Start Trigger Node Fields */}
         {selectedNode.type === 'start' && (
           <div className="space-y-3.5">
@@ -587,27 +634,110 @@ export const NodeConfigPanel: React.FC<NodeConfigPanelProps> = ({
                 <option value="email">Endereço de E-mail</option>
               </select>
             </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(data.waitReplyTimeoutEnabled)}
+                onChange={(e) => onUpdateData(selectedNode.id, { waitReplyTimeoutEnabled: e.target.checked })}
+                className="mt-0.5 w-4 h-4 accent-teal-600"
+              />
+              <span>
+                <strong className="block text-slate-800">Definir tempo máximo para resposta</strong>
+                <span className="text-[10px] text-slate-500 leading-relaxed">
+                  Se o prazo terminar sem resposta, o funil continua pela saída Tempo esgotado.
+                </span>
+              </span>
+            </label>
+            {data.waitReplyTimeoutEnabled && (
+              <div className="grid grid-cols-[1fr_1.35fr] gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Prazo</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={data.waitReplyTimeoutValue || 15}
+                    onChange={(e) => onUpdateData(selectedNode.id, { waitReplyTimeoutValue: Math.max(1, Number(e.target.value) || 1) })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Unidade</label>
+                  <select
+                    value={data.waitReplyTimeoutUnit || 'minutes'}
+                    onChange={(e) => onUpdateData(selectedNode.id, { waitReplyTimeoutUnit: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="seconds">Segundos</option>
+                    <option value="minutes">Minutos</option>
+                    <option value="hours">Horas</option>
+                    <option value="days">Dias</option>
+                    <option value="months">Meses</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
         {/* Delay Node Fields */}
         {selectedNode.type === 'delay' && (
           <div className="space-y-3">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Tempo de Espera (Segundos)
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={data.delaySeconds || 2}
-                onChange={(e) =>
-                  onUpdateData(selectedNode.id, { delaySeconds: Number(e.target.value) || 1 })
-                }
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-500/20 focus:border-slate-500"
-              />
+            <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex gap-2">
+              <Info className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-slate-700 leading-relaxed">
+                A espera fica salva na sessão e é retomada pelo servidor, mesmo depois de reiniciar.
+              </p>
             </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Tipo de espera</label>
+              <select
+                value={data.delayMode || 'duration'}
+                onChange={(e) => onUpdateData(selectedNode.id, { delayMode: e.target.value as any })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="duration">Aguardar uma duração</option>
+                <option value="until">Retomar em uma data/hora</option>
+              </select>
+            </div>
+            {data.delayMode === 'until' ? (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Retomar em</label>
+                <input
+                  type="datetime-local"
+                  value={data.delayUntil ? String(data.delayUntil).slice(0, 16) : ''}
+                  onChange={(e) => onUpdateData(selectedNode.id, { delayUntil: e.target.value ? new Date(e.target.value).toISOString() : '' })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900"
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-[1fr_1.35fr] gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Duração</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={data.delayValue ?? data.delaySeconds ?? 2}
+                    onChange={(e) => onUpdateData(selectedNode.id, { delayValue: Math.max(1, Number(e.target.value) || 1) })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Unidade</label>
+                  <select
+                    value={data.delayUnit || 'seconds'}
+                    onChange={(e) => onUpdateData(selectedNode.id, { delayUnit: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="seconds">Segundos</option>
+                    <option value="minutes">Minutos</option>
+                    <option value="hours">Horas</option>
+                    <option value="days">Dias</option>
+                    <option value="months">Meses</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

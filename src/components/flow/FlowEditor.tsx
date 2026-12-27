@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   ReactFlow,
   Controls,
@@ -11,6 +11,8 @@ import {
   Node,
   BackgroundVariant,
   Panel,
+  ReactFlowInstance,
+  XYPosition,
 } from '@xyflow/react';
 import { StartNode } from './StartNode';
 import { TextNode } from './TextNode';
@@ -46,7 +48,8 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [flowNotice, setFlowNotice] = useState('');
-  const importInputRef = React.useRef<HTMLInputElement>(null);
+  const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   // Define custom node types
   const nodeTypes = useMemo(
@@ -88,7 +91,15 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
           return node;
         });
         setNodes(loadedNodes);
-        setEdges(data.edges || []);
+        const nodeTypeById = new Map(loadedNodes.map((node: Node) => [node.id, node.type]));
+        setEdges((data.edges || []).map((edge: Edge) => ({
+          ...edge,
+          sourceHandle: edge.sourceHandle || (
+            nodeTypeById.get(edge.source) === 'wait_reply' ? 'answered' :
+            nodeTypeById.get(edge.source) === 'delay' ? 'completed' : edge.sourceHandle
+          ),
+          interactionWidth: edge.interactionWidth || 32,
+        })));
       }
     } catch (err) {
       console.error('Error loading flow:', err);
@@ -139,11 +150,11 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
   }, []);
 
   // Add new node of specified type
-  const handleAddNode = (type: NodeType) => {
+  const handleAddNode = (type: NodeType, droppedPosition?: XYPosition) => {
     const id = `node_${type}_${Date.now()}`;
     // Position node around center
-    const x = 350 + Math.random() * 80;
-    const y = 200 + Math.random() * 80;
+    const x = droppedPosition?.x ?? 350 + Math.random() * 80;
+    const y = droppedPosition?.y ?? 200 + Math.random() * 80;
 
     let initialData: FlowNodeData = {
       label: 'Novo Bloco',
@@ -194,12 +205,19 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
         variableName: 'resposta',
         expectedType: 'text',
         placeholder: 'Aguardando o contato responder...',
+        waitReplyTimeoutEnabled: false,
+        waitReplyTimeoutValue: 15,
+        waitReplyTimeoutUnit: 'minutes',
       };
     } else if (type === 'delay') {
       initialData = {
         label: 'Aguardar Tempo',
         type,
         delaySeconds: 2,
+        delayMode: 'duration',
+        delayValue: 2,
+        delayUnit: 'seconds',
+        delayUntil: '',
       };
     } else if (type === 'condition') {
       initialData = {
@@ -220,6 +238,15 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
       };
     }
 
+    if (type !== 'delay' && type !== 'end' && type !== 'start') {
+      initialData = {
+        ...initialData,
+        nextDelayEnabled: false,
+        nextDelayValue: 1,
+        nextDelayUnit: 'seconds',
+      };
+    }
+
     const newNode: Node = {
       id,
       type,
@@ -229,6 +256,18 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
 
     setNodes((prev) => [...prev, newNode]);
     setSelectedNode({ id, type, data: initialData });
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const type = event.dataTransfer.getData('application/reactflow') as NodeType;
+    if (!type || !reactFlowInstance) return;
+    handleAddNode(type, reactFlowInstance.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
   };
 
   // Update node data from properties panel
@@ -352,7 +391,7 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
       <NodeSidebar onAddNode={handleAddNode} />
 
       {/* Main React Flow Canvas */}
-      <div className="flex-1 h-full relative">
+      <div className="flex-1 h-full relative" onDragOver={handleDragOver} onDrop={handleDrop}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -362,6 +401,7 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
           onConnect={onConnect}
           onNodeClick={onNodeClick}
           onPaneClick={onPaneClick}
+          onInit={setReactFlowInstance}
           fitView
           className="bg-slate-50/80"
         >

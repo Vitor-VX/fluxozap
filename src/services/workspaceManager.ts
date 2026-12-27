@@ -116,6 +116,11 @@ export interface SessionData {
   currentNodeId: string | null;
   waitingForInput: boolean;
   waitingVariableName?: string;
+  waitingUntil?: string;
+  waitingNodeId?: string;
+  waitingNextNodeId?: string;
+  waitingKind?: 'delay' | 'reply_timeout' | 'node_delay';
+  waitingIsLiveWhatsApp?: boolean;
   variables: Record<string, string>;
   history: Array<{
     id: string;
