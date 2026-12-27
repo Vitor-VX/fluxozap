@@ -21,6 +21,7 @@ import {
   loadXpagPayments,
   formatExpirationDate,
 } from './src/services/xpag';
+import { FlowExecutionCoordinator } from './src/services/flowExecutionRuntime';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -503,7 +504,13 @@ function scheduleNextNodeDelay(session: SessionData, node: any, nextNodeId: stri
   return true;
 }
 
-async function runFlowStep(
+const flowExecutionCoordinator = new FlowExecutionCoordinator();
+
+function flowExecutionKey(ws: WorkspaceState, session: SessionData): string {
+  return `${ws.slug}:${session.accountId || 'default'}:${session.phoneNumber}`;
+}
+
+async function executeFlowSteps(
   ws: WorkspaceState,
   session: SessionData,
   isLiveWhatsApp: boolean = false,
@@ -882,6 +889,22 @@ async function runFlowStep(
   return { executionErrors, lastLog };
 }
 
+// Only one runner may mutate a contact at a time. WhatsApp can deliver a
+// second webhook while the first one is still waiting on UazAPI; without this
+// guard that second message can restart the funnel from its trigger.
+async function runFlowStep(
+  ws: WorkspaceState,
+  session: SessionData,
+  isLiveWhatsApp: boolean = false,
+  publicBaseUrl: string = ''
+): Promise<{ executionErrors: string[]; lastLog?: ApiLogEntry }> {
+  const result = await flowExecutionCoordinator.tryRunExclusive(
+    flowExecutionKey(ws, session),
+    () => executeFlowSteps(ws, session, isLiveWhatsApp, publicBaseUrl)
+  );
+  return result.executed && result.value ? result.value : { executionErrors: [] };
+}
+
 function checkStartTriggerMatch(activeFlow: any, userMessageText: string): boolean {
   const startNode = activeFlow?.nodes?.find((n: any) => n.type === 'start');
   const triggerType = startNode?.data?.triggerType || activeFlow?.triggerType || 'all';
@@ -932,6 +955,14 @@ async function handleIncomingUserMessage(
   });
 
   if (session.botPaused) {
+    session.updatedAt = new Date().toISOString();
+    persistSession(ws, session);
+    return { executionErrors: [] };
+  }
+
+  if (flowExecutionCoordinator.isActive(flowExecutionKey(ws, session))) {
+    // The message is already in history, but it must not mutate the current
+    // node or restart the trigger while another runner is sending the funnel.
     session.updatedAt = new Date().toISOString();
     persistSession(ws, session);
     return { executionErrors: [] };
