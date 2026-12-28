@@ -18,7 +18,7 @@ import { LogsViewer } from './components/logs/LogsViewer';
 import { MongoDbSettings } from './components/database/MongoDbSettings';
 import { R2StorageSettings } from './components/storage/R2StorageSettings';
 import { ApiSpendTracker } from './components/analytics/ApiSpendTracker';
-import { XpagSettings } from './components/payments/XpagSettings';
+import { XPagSettings } from './components/settings/XPagSettings';
 import { AccountHeaderSelector } from './components/accounts/AccountHeaderSelector';
 import { AccountManagerModal } from './components/accounts/AccountManagerModal';
 import { WhatsAppAccount } from './types/flow';
@@ -264,7 +264,7 @@ export default function App() {
         {activeTab === 'conversations' && (
           <ConversationsList accounts={accounts} activeAccountId={activeAccountId} />
         )}
-        {activeTab === 'payments' && <XpagSettings />}
+        {activeTab === 'payments' && <XPagSettings />}
         {activeTab === 'costs' && (
           <ApiSpendTracker accounts={accounts} activeAccountId={activeAccountId} />
         )}

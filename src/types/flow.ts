@@ -26,8 +26,13 @@ export interface WorkspaceInfo {
 export interface XpagConfig {
   environment: 'sandbox' | 'production';
   baseUrl: string;
-  chargeEndpoint: string;
-  apiKey: string;
+  chargeEndpoint?: string;
+  // XPag's native credential pair. The apiKey/secretKey fields remain optional
+  // for reading old workspace files created by the previous adapter.
+  clientId?: string;
+  clientSecret?: string;
+  enabled?: boolean;
+  apiKey?: string;
   secretKey?: string;
   webhookSecret?: string;
   defaultCurrency: 'MXN';

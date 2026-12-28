@@ -3,9 +3,12 @@ import path from 'path';
 import { XpagConfig, XpagPayment } from '../types/flow';
 
 export const DEFAULT_XPAG_CONFIG: XpagConfig = {
-  environment: 'sandbox',
-  baseUrl: 'https://api.xpag.global',
-  chargeEndpoint: '/v1/charges',
+  environment: process.env.XPAG_ENVIRONMENT === 'production' ? 'production' : 'sandbox',
+  baseUrl: process.env.XPAG_BASE_URL || 'https://api.xpag.global',
+  chargeEndpoint: '/cashin',
+  clientId: process.env.XPAG_CLIENT_ID || '',
+  clientSecret: process.env.XPAG_CLIENT_SECRET || '',
+  enabled: process.env.XPAG_ENABLED === 'true',
   apiKey: '',
   secretKey: '',
   webhookSecret: '',
@@ -57,16 +60,20 @@ export function getPublicXpagConfig(config: XpagConfig) {
   };
   return {
     ...config,
+    clientId: config.clientId || config.apiKey || '',
+    clientSecret: '',
     apiKey: '',
     secretKey: '',
     webhookSecret: '',
     hasApiKey: Boolean(config.apiKey),
     hasSecretKey: Boolean(config.secretKey),
+    hasClientSecret: Boolean(config.clientSecret || config.secretKey),
+    maskedClientSecret: mask(config.clientSecret || config.secretKey),
     hasWebhookSecret: Boolean(config.webhookSecret),
     maskedApiKey: mask(config.apiKey),
     maskedSecretKey: mask(config.secretKey),
     maskedWebhookSecret: mask(config.webhookSecret),
-    isConfigured: Boolean(config.apiKey && config.baseUrl),
+    isConfigured: Boolean((config.clientId || config.apiKey) && (config.clientSecret || config.secretKey) && config.baseUrl),
   };
 }
 
@@ -85,6 +92,35 @@ export function loadXpagPayments(dir: string): XpagPayment[] {
 export function saveXpagPayments(dir: string, payments: XpagPayment[]): void {
   const file = path.join(dir, 'xpag_payments.json');
   fs.writeFileSync(file, JSON.stringify(payments.slice(0, 500), null, 2));
+}
+
+export async function testXpagConnection(config: XpagConfig): Promise<{ success: boolean; data?: any; error?: string }> {
+  const clientId = String(config.clientId || config.apiKey || '').trim();
+  const clientSecret = String(config.clientSecret || config.secretKey || '').trim();
+  if (!clientId || !clientSecret) {
+    return { success: false, error: 'Informe Client ID e Client Secret da XPag.' };
+  }
+  try {
+    const base = String(config.baseUrl || 'https://api.xpag.global').replace(/\/+$/, '');
+    const response = await fetch(`${base}/balance`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Client-Id': clientId,
+        'X-Client-Secret': clientSecret,
+      },
+      signal: AbortSignal.timeout(20000),
+    });
+    const raw = await response.text();
+    let data: any;
+    try { data = JSON.parse(raw); } catch { data = { raw }; }
+    if (!response.ok || data?.ok === false) {
+      return { success: false, error: data?.error || data?.message || `XPag respondeu HTTP ${response.status}`, data } as any;
+    }
+    return { success: true, data };
+  } catch (error: any) {
+    return { success: false, error: error?.message || 'Falha ao conectar à XPag.' };
+  }
 }
 
 function generateMockClabe(): string {
@@ -137,7 +173,9 @@ export async function createXpagCharge(
   const expiresAt = new Date(now.getTime() + expHours * 60 * 60 * 1000).toISOString();
 
   // Sandbox / Simulator mode (clearly flagged, no real money charge)
-  const useSandbox = config.environment === 'sandbox' || Boolean(input.isSimulator) || !config.apiKey;
+  // Sandbox credentials call the same /cashin contract. Only simulator
+  // requests are local mocks; live funnel executions must reach XPag.
+  const useSandbox = Boolean(input.isSimulator);
 
   if (useSandbox) {
     const payment: XpagPayment = {
@@ -169,8 +207,8 @@ export async function createXpagCharge(
       paidConfirmationMessage: input.paidConfirmationMessage || config.paidConfirmationMessage,
       rawResponse: {
         sandbox: true,
-        note: !config.apiKey
-          ? 'Modo simulação ativo pois a API Key da Xpag Global ainda não foi configurada.'
+        note: !(config.clientId || config.apiKey)
+          ? 'Modo simulação ativo pois o Client ID da XPag ainda não foi configurado.'
           : 'Modo Sandbox selecionado nas configurações da Xpag Global.',
       },
     };
@@ -181,35 +219,43 @@ export async function createXpagCharge(
     return { success: true, payment, rawResponse: payment.rawResponse };
   }
 
-  // Real Xpag Global API call
+  // XPag Global native API call (/cashin + Client ID/Client Secret headers)
   try {
     const base = config.baseUrl.replace(/\/+$/, '');
-    const ep = config.chargeEndpoint.startsWith('/') ? config.chargeEndpoint : `/${config.chargeEndpoint}`;
+    const endpoint = config.chargeEndpoint || '/cashin';
+    const ep = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     const url = `${base}${ep}`;
+
+    const clientId = String(config.clientId || config.apiKey || '').trim();
+    const clientSecret = String(config.clientSecret || config.secretKey || '').trim();
+    if (!clientId || !clientSecret) {
+      return { success: false, error: 'Credenciais XPag ausentes. Informe Client ID e Client Secret.' };
+    }
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
-      'X-API-Key': config.apiKey,
+      'X-Client-Id': clientId,
+      'X-Client-Secret': clientSecret,
     };
-    if (config.secretKey) {
-      headers['X-Secret-Key'] = config.secretKey;
-    }
 
-    const payload = {
-      external_reference: externalRef,
+    const payload: Record<string, any> = {
+      external_id: externalRef,
       amount: Number(amount.toFixed(2)),
-      currency: config.defaultCurrency || 'MXN',
-      payment_method: input.method.toLowerCase(),
-      description: input.description || 'Pago vía WhatsApp',
-      expires_at: expiresAt,
-      notification_url: webhookCallbackUrl,
-      customer: {
-        name: input.customerName || 'Cliente WhatsApp',
-        email: input.customerEmail || undefined,
-        phone: input.phoneNumber,
-      },
+      currency: input.method === 'SPEI' ? 'MXN' : config.defaultCurrency || 'MXN',
+      webhook_url: webhookCallbackUrl,
     };
+    if (input.method === 'OXXO') {
+      payload.method = 'OXXO';
+      payload.generateCheckout = false;
+      payload.payerData = {
+        ...(input.customerName ? { name: input.customerName } : {}),
+        ...(input.customerEmail ? { email: input.customerEmail } : {}),
+      };
+    } else {
+      if (input.description) payload.description = input.description;
+      if (input.customerName) payload.name = input.customerName;
+      if (input.customerEmail) payload.email = input.customerEmail;
+    }
 
     const response = await fetch(url, {
       method: 'POST',
@@ -234,7 +280,7 @@ export async function createXpagCharge(
     // Flexibly normalize common Xpag / LatAm gateway response fields
     const body = data?.data || data;
     const payment: XpagPayment = {
-      id: String(body?.id || body?.charge_id || body?.transaction_id || externalRef),
+      id: String(body?.id || body?.charge_id || body?.transaction_id || body?.external_id || externalRef),
       externalRef,
       workspaceSlug: input.workspaceSlug,
       phoneNumber: input.phoneNumber,
@@ -261,13 +307,14 @@ export async function createXpagCharge(
       beneficiary: body?.beneficiary || body?.spei?.beneficiary || undefined,
       reference:
         body?.reference ||
+        body?.request_number ||
         body?.oxxo?.reference ||
         body?.spei?.reference ||
         body?.payment_details?.reference ||
         body?.barcode ||
         externalRef,
       barcode: body?.barcode || body?.oxxo?.barcode || undefined,
-      barcodeUrl: body?.barcode_url || body?.oxxo?.barcode_url || undefined,
+      barcodeUrl: body?.barcode_url || body?.oxxo?.barcode_url || body?.qr_url || undefined,
       voucherUrl:
         body?.voucher_url ||
         body?.ticket_url ||

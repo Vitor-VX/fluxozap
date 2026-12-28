@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { mongoService } from './src/services/mongodb';
 import { r2StorageService } from './src/services/r2Storage';
 import { uazapiService, UazapiHttpError } from './src/services/uazapi';
@@ -20,6 +21,7 @@ import {
   getPublicXpagConfig,
   loadXpagPayments,
   formatExpirationDate,
+  testXpagConnection,
 } from './src/services/xpag';
 import { FlowExecutionCoordinator } from './src/services/flowExecutionRuntime';
 
@@ -1379,7 +1381,12 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
-  app.use(express.json({ limit: '25mb' }));
+  app.use(express.json({
+    limit: '25mb',
+    verify: (req, _res, buffer) => {
+      (req as any).rawBody = Buffer.from(buffer);
+    },
+  }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));
   app.use('/uploads', express.static(UPLOADS_DIR));
 
@@ -2340,9 +2347,18 @@ async function startServer() {
     ws.xpagConfig = {
       ...ws.xpagConfig,
       environment: body.environment === 'production' ? 'production' : 'sandbox',
+      enabled: body.enabled !== undefined ? Boolean(body.enabled) : ws.xpagConfig.enabled,
       baseUrl: body.baseUrl !== undefined ? String(body.baseUrl).trim() : ws.xpagConfig.baseUrl,
       chargeEndpoint:
-        body.chargeEndpoint !== undefined ? String(body.chargeEndpoint).trim() : ws.xpagConfig.chargeEndpoint,
+        body.chargeEndpoint !== undefined ? String(body.chargeEndpoint).trim() : (ws.xpagConfig.chargeEndpoint || '/cashin'),
+      clientId:
+        body.clientId && String(body.clientId).trim()
+          ? String(body.clientId).trim()
+          : (ws.xpagConfig.clientId || ws.xpagConfig.apiKey || ''),
+      clientSecret:
+        body.clientSecret && String(body.clientSecret).trim()
+          ? String(body.clientSecret).trim()
+          : (ws.xpagConfig.clientSecret || ws.xpagConfig.secretKey || ''),
       apiKey: body.apiKey && String(body.apiKey).trim() ? String(body.apiKey).trim() : ws.xpagConfig.apiKey,
       secretKey:
         body.secretKey && String(body.secretKey).trim()
@@ -2369,12 +2385,23 @@ async function startServer() {
     const base = getRequestBaseUrl(req);
     res.json({
       success: true,
-      message: 'Configurações da Xpag Global salvas com sucesso!',
+      message: 'Configurações da XPag Global salvas com sucesso!',
       config: {
         ...getPublicXpagConfig(ws.xpagConfig),
         webhookUrl: `${base}/api/xpag/webhook/${ws.slug}`,
         globalWebhookUrl: `${base}/api/xpag/webhook`,
       },
+    });
+  });
+
+  app.post('/api/xpag/test', async (req: Request, res: Response) => {
+    const ws = (req as WorkspaceRequest).workspace;
+    const result = await testXpagConnection(ws.xpagConfig);
+    res.status(result.success ? 200 : 400).json({
+      success: result.success,
+      message: result.success ? 'Credenciais XPag validadas com sucesso.' : result.error,
+      error: result.error,
+      data: result.data,
     });
   });
 
@@ -2442,7 +2469,7 @@ async function startServer() {
         data.id || data.charge_id || data.transaction_id || payload.payment_id || ''
       );
       const externalRef = String(
-        data.external_reference || payload.external_reference || payload.reference || ''
+        data.external_id || data.external_reference || payload.external_id || payload.external_reference || payload.reference || ''
       );
       const rawStatus = String(data.status || payload.event || payload.status || '').toLowerCase();
 
@@ -2475,6 +2502,18 @@ async function startServer() {
         }
       }
 
+      const signatureHeader = req.headers['x-webhook-signature'];
+      const clientSecret = ws?.xpagConfig.clientSecret || ws?.xpagConfig.secretKey;
+      if (ws && typeof signatureHeader === 'string' && clientSecret) {
+        const rawBody = (req as any).rawBody || Buffer.from(JSON.stringify(payload));
+        const expected = createHmac('sha256', clientSecret).update(rawBody).digest('hex');
+        const received = Buffer.from(signatureHeader.trim().toLowerCase(), 'utf8');
+        const expectedBuffer = Buffer.from(expected, 'utf8');
+        if (received.length !== expectedBuffer.length || !timingSafeEqual(received, expectedBuffer)) {
+          return res.status(403).json({ success: false, error: 'Assinatura do webhook XPag inválida.' });
+        }
+      }
+
       if (!ws || idx === -1) {
         return res.status(200).json({ received: true, matched: false });
       }
@@ -2482,6 +2521,7 @@ async function startServer() {
       if (
         rawStatus.includes('paid') ||
         rawStatus.includes('approved') ||
+        rawStatus.includes('confirmed') ||
         rawStatus.includes('completed') ||
         rawStatus.includes('settled')
       ) {
