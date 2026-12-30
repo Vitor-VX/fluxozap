@@ -788,7 +788,7 @@ export const NodeConfigPanel: React.FC<NodeConfigPanelProps> = ({
         {selectedNode.type === 'xpag_payment' && (
           <div className="space-y-3">
             <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200 text-[11px] text-emerald-900 leading-relaxed">
-              Gera automaticamente uma cobrança no México via <strong>Xpag Global</strong> (SPEI ou boleto OXXO) e envia os dados para o cliente no WhatsApp.
+              Gera uma cobrança no México via <strong>XPag</strong> (SPEI ou OXXO), salva as variáveis e segue pela saída <strong>Gerada</strong>. A mensagem para o cliente deve ficar em um bloco separado.
             </div>
 
             <div>
@@ -849,32 +849,6 @@ export const NodeConfigPanel: React.FC<NodeConfigPanelProps> = ({
 
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Mensagem SPEI personalizada (opcional)
-              </label>
-              <textarea
-                rows={3}
-                value={data.xpagSpeiMessage || ''}
-                onChange={(e) => onUpdateData(selectedNode.id, { xpagSpeiMessage: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-[11px]"
-                placeholder="Deixe vazio para usar o modelo padrão. Use {{clabe}}, {{banco}}, {{referencia}}, {{valor}}, {{expira_em}}."
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Mensagem OXXO personalizada (opcional)
-              </label>
-              <textarea
-                rows={3}
-                value={data.xpagOxxoMessage || ''}
-                onChange={(e) => onUpdateData(selectedNode.id, { xpagOxxoMessage: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-[11px]"
-                placeholder="Deixe vazio para usar o modelo padrão. Use {{referencia}}, {{link_voucher}}, {{valor}}, {{expira_em}}."
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
                 Mensagem após confirmação do pagamento (opcional)
               </label>
               <textarea
@@ -887,9 +861,10 @@ export const NodeConfigPanel: React.FC<NodeConfigPanelProps> = ({
             </div>
 
             <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 text-[10px] text-slate-600">
-              Variáveis preenchidas após gerar: <code>{'{{xpag_clabe}}'}</code>,{' '}
-              <code>{'{{xpag_referencia}}'}</code>, <code>{'{{xpag_link_voucher}}'}</code>,{' '}
-              <code>{'{{xpag_valor}}'}</code>, <code>{'{{xpag_status}}'}</code>.
+              Após a saída <strong>Gerada</strong>, use em um bloco de texto ou mídia: <code>{'{{xpag_clabe}}'}</code>,{' '}
+              <code>{'{{xpag_banco}}'}</code>, <code>{'{{xpag_referencia}}'}</code>,{' '}
+              <code>{'{{xpag_link_voucher}}'}</code>, <code>{'{{xpag_valor}}'}</code>,{' '}
+              <code>{'{{xpag_expira_em}}'}</code> e <code>{'{{xpag_status}}'}</code>.
             </div>
           </div>
         )}

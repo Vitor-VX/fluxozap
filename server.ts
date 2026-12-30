@@ -759,6 +759,15 @@ async function executeFlowSteps(
           content: `Erro Xpag Global (${method}): ${errMsg}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         });
+        const errorEdge = edges.find(
+          (edge: any) => edge.source === currentNode.id && edge.sourceHandle === 'error'
+        );
+        if (errorEdge) {
+          session.currentNodeId = errorEdge.target;
+          session.updatedAt = new Date().toISOString();
+          persistSession(ws, session);
+          continue;
+        }
         break;
       }
 
@@ -777,46 +786,10 @@ async function executeFlowSteps(
       session.variables.xpag_status = p.status;
       session.variables.xpag_expira_em = expStr;
 
-      // Format WhatsApp message
-      const defaultSpeiTpl =
-        `🏦 *Datos para transferencia SPEI (México)*\n` +
-        `${p.environment === 'sandbox' ? '⚠️ _Modo Sandbox / Simulación_\n' : ''}` +
-        `\n💵 *Monto:* $${amountStr} MXN\n` +
-        `🏛️ *Banco:* ${p.bankName || 'SPEI'}\n` +
-        `🔢 *CLABE:* \`${p.clabe || p.reference}\`\n` +
-        `🧾 *Referencia:* ${p.reference || p.externalRef}\n` +
-        `⏰ *Vence:* ${expStr}\n\n` +
-        `Realiza la transferencia desde tu app bancaria y te confirmaremos automáticamente.`;
-
-      const defaultOxxoTpl =
-        `🏪 *Boleta / Ficha de pago OXXO (México)*\n` +
-        `${p.environment === 'sandbox' ? '⚠️ _Modo Sandbox / Simulación_\n' : ''}` +
-        `\n💵 *Monto:* $${amountStr} MXN\n` +
-        `🧾 *Referencia OXXO:* \`${p.reference}\`\n` +
-        (p.voucherUrl ? `🔗 *Ficha/Voucher:* ${p.voucherUrl}\n` : '') +
-        `⏰ *Vence:* ${expStr}\n\n` +
-        `Presenta esta referencia en cualquier tienda OXXO para pagar en efectivo.`;
-
-      const customTpl =
-        p.method === 'SPEI' ? currentNode.data.xpagSpeiMessage : currentNode.data.xpagOxxoMessage;
-      const paymentText = customTpl
-        ? replaceVariables(customTpl, {
-            ...session.variables,
-            clabe: p.clabe || '',
-            banco: p.bankName || 'SPEI',
-            referencia: p.reference || '',
-            valor: amountStr,
-            link_voucher: p.voucherUrl || p.barcodeUrl || '',
-            expira_em: expStr,
-          })
-        : p.method === 'SPEI'
-        ? defaultSpeiTpl
-        : defaultOxxoTpl;
-
       addApiLog(ws, {
         type: 'outgoing_message',
         direction: 'outbound',
-        endpoint: `Xpag Global (${p.environment}) ${p.method}`,
+        endpoint: `XPag cobrança criada (${p.environment}) ${p.method}`,
         recipient: session.phoneNumber,
         messageType: `xpag_${p.method.toLowerCase()}`,
         httpStatus: 200,
@@ -824,29 +797,10 @@ async function executeFlowSteps(
         requestPayload: { amount: p.amount, currency: p.currency, method: p.method, description },
         responseBody: p,
       });
-
-      session.history.push({
-        id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        sender: 'bot',
-        type: 'text',
-        content: paymentText,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      });
-
-      if (isLiveWhatsApp) {
-        const sendResult = await sendMetaWhatsAppMessage(
-          ws,
-          session.phoneNumber,
-          'text',
-          { text: paymentText },
-          accountCreds
-        );
-        if (sendResult.logEntry) lastLog = sendResult.logEntry;
-        if (!sendResult.success) {
-          executionErrors.push(sendResult.error || 'Erro ao enviar dados de pagamento no WhatsApp.');
-          break;
-        }
-      }
+      // The payment node creates the charge and exposes variables only. The
+      // connected "Gerada" edge is responsible for the customer-facing text,
+      // image or document, so the flow author controls the message content.
+      selectedSourceHandle = 'generated';
     } else if (currentNode.type === 'condition') {
       const varName = currentNode.data.conditionVariable || 'resposta';
       const op = currentNode.data.conditionOperator || 'contains';
