@@ -864,7 +864,8 @@ export const NodeConfigPanel: React.FC<NodeConfigPanelProps> = ({
               Após a saída <strong>Gerada</strong>, use em um bloco de texto ou mídia: <code>{'{{xpag_clabe}}'}</code>,{' '}
               <code>{'{{xpag_banco}}'}</code>, <code>{'{{xpag_referencia}}'}</code>,{' '}
               <code>{'{{xpag_link_voucher}}'}</code>, <code>{'{{xpag_valor}}'}</code>,{' '}
-              <code>{'{{xpag_expira_em}}'}</code> e <code>{'{{xpag_status}}'}</code>.
+              <code>{'{{xpag_expira_em}}'}</code>, <code>{'{{xpag_oxxo_reference}}'}</code>,{' '}
+              <code>{'{{xpag_oxxo_barcode}}'}</code> e <code>{'{{xpag_status}}'}</code>.
             </div>
           </div>
         )}

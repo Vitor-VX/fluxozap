@@ -783,6 +783,8 @@ async function executeFlowSteps(
       session.variables.xpag_banco = p.bankName || '';
       session.variables.xpag_referencia = p.reference || '';
       session.variables.xpag_link_voucher = p.voucherUrl || p.barcodeUrl || '';
+      session.variables.xpag_oxxo_reference = p.method === 'OXXO' ? (p.reference || '') : '';
+      session.variables.xpag_oxxo_barcode = p.method === 'OXXO' ? (p.barcodeUrl || p.barcode || '') : '';
       session.variables.xpag_status = p.status;
       session.variables.xpag_expira_em = expStr;
 

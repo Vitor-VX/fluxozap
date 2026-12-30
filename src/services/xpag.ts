@@ -191,6 +191,10 @@ export async function createXpagCharge(
     input.method === 'SPEI' ? config.speiExpirationHours || 24 : config.oxxoExpirationHours || 72;
   const expiresAt = new Date(now.getTime() + expHours * 60 * 60 * 1000).toISOString();
 
+  if (input.method === 'OXXO' && (amount < 10 || amount > 10000)) {
+    return { success: false, error: 'OXXO aceita cobranças entre 10 e 10.000 MXN.' };
+  }
+
   // Sandbox / Simulator mode (clearly flagged, no real money charge)
   // Sandbox credentials call the same /cashin contract. Only simulator
   // requests are local mocks; live funnel executions must reach XPag.
@@ -218,6 +222,10 @@ export async function createXpagCharge(
       voucherUrl:
         input.method === 'OXXO'
           ? `https://sandbox.xpag.global/oxxo/voucher/${externalRef}`
+          : undefined,
+      barcodeUrl:
+        input.method === 'OXXO'
+          ? `https://sandbox.xpag.global/oxxo/barcode/${externalRef}.png`
           : undefined,
       expiresAt,
       createdAt: now.toISOString(),
@@ -266,10 +274,13 @@ export async function createXpagCharge(
     if (input.method === 'OXXO') {
       payload.method = 'OXXO';
       payload.generateCheckout = false;
-      payload.payerData = {
-        ...(input.customerName ? { name: input.customerName } : {}),
-        ...(input.customerEmail ? { email: input.customerEmail } : {}),
-      };
+      if (input.customerName || input.customerEmail) {
+        payload.payerData = {
+          ...(input.customerName ? { name: input.customerName } : {}),
+          ...(input.customerEmail ? { email: input.customerEmail } : {}),
+        };
+      }
+      if (input.description) payload.description = input.description;
     } else {
       if (input.description) payload.description = input.description;
       if (input.customerName) payload.name = input.customerName;
@@ -298,6 +309,14 @@ export async function createXpagCharge(
 
     // Flexibly normalize common Xpag / LatAm gateway response fields
     const body = data?.data || data;
+    const payeeData = body?.payee_data || body?.payeeData || {};
+    const oxxoData = body?.oxxo || {};
+    const barcodeValue =
+      body?.barcode ||
+      payeeData?.barcode ||
+      payeeData?.barcode_url ||
+      oxxoData?.barcode ||
+      undefined;
     const payment: XpagPayment = {
       id: String(body?.id || body?.charge_id || body?.transaction_id || body?.external_id || externalRef),
       externalRef,
@@ -327,21 +346,39 @@ export async function createXpagCharge(
       reference:
         body?.reference ||
         body?.request_number ||
-        body?.oxxo?.reference ||
+        payeeData?.reference ||
+        payeeData?.payment_reference ||
+        body?.payment_reference ||
+        oxxoData?.reference ||
         body?.spei?.reference ||
         body?.payment_details?.reference ||
-        body?.barcode ||
+        barcodeValue ||
         externalRef,
-      barcode: body?.barcode || body?.oxxo?.barcode || undefined,
-      barcodeUrl: body?.barcode_url || body?.oxxo?.barcode_url || body?.qr_url || undefined,
+      barcode: barcodeValue,
+      barcodeUrl:
+        body?.barcode_url ||
+        payeeData?.barcode_url ||
+        (typeof barcodeValue === 'string' && /^https?:\/\//i.test(barcodeValue) ? barcodeValue : undefined) ||
+        oxxoData?.barcode_url ||
+        body?.qr_url ||
+        undefined,
       voucherUrl:
         body?.voucher_url ||
         body?.ticket_url ||
         body?.payment_url ||
-        body?.oxxo?.voucher_url ||
+        body?.checkout_url ||
+        payeeData?.voucher_url ||
+        payeeData?.ticket_url ||
+        payeeData?.checkout_url ||
+        oxxoData?.voucher_url ||
         body?.checkout_url ||
         undefined,
-      expiresAt: body?.expires_at || expiresAt,
+      expiresAt:
+        body?.expires_at ||
+        body?.expiresAt ||
+        payeeData?.expires_at ||
+        payeeData?.expiration_date ||
+        expiresAt,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       nodeId: input.nodeId,
