@@ -149,6 +149,26 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
     setSelectedNode(null);
   }, []);
 
+  // Preserve the editor shortcut from the stable version: right-clicking a
+  // connection removes only that edge, never the connected nodes. The canvas
+  // fallback handles clicks on the wider SVG hit area used by React Flow.
+  const onEdgeContextMenu = useCallback((event: React.MouseEvent, edge: Edge) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setEdges((currentEdges) => currentEdges.filter((item) => item.id !== edge.id));
+  }, []);
+
+  const onCanvasContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const edgeElement = target.closest('.react-flow__edge');
+    const edgeId = edgeElement?.getAttribute('data-id');
+    if (!edgeId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setEdges((currentEdges) => currentEdges.filter((item) => item.id !== edgeId));
+  }, []);
+
   // Add new node of specified type
   const handleAddNode = (type: NodeType, droppedPosition?: XYPosition) => {
     const id = `node_${type}_${Date.now()}`;
@@ -391,7 +411,7 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
       <NodeSidebar onAddNode={handleAddNode} />
 
       {/* Main React Flow Canvas */}
-      <div className="flex-1 h-full relative" onDragOver={handleDragOver} onDrop={handleDrop}>
+      <div className="flex-1 h-full relative" onDragOver={handleDragOver} onDrop={handleDrop} onContextMenu={onCanvasContextMenu}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -400,6 +420,7 @@ export const FlowEditor: React.FC<FlowEditorProps> = ({ onFlowSaved, accountId, 
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
           onNodeClick={onNodeClick}
+          onEdgeContextMenu={onEdgeContextMenu}
           onPaneClick={onPaneClick}
           onInit={setReactFlowInstance}
           fitView
