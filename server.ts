@@ -236,6 +236,38 @@ function inferMimeType(filename: string): string {
   return types[extension] || 'application/octet-stream';
 }
 
+async function resolveUazapiMediaFile(mediaUrl: string, filename?: string): Promise<string> {
+  if (/^data:/i.test(mediaUrl)) return mediaUrl;
+
+  if (mediaUrl.startsWith('/uploads/')) {
+    const safeFilename = path.basename(mediaUrl);
+    const localPath = path.resolve(UPLOADS_DIR, safeFilename);
+    if (!localPath.startsWith(`${UPLOADS_DIR}${path.sep}`) || !fs.existsSync(localPath)) {
+      throw new Error('O arquivo local informado não foi encontrado.');
+    }
+    const mime = inferMimeType(filename || safeFilename);
+    return `data:${mime};base64,${fs.readFileSync(localPath).toString('base64')}`;
+  }
+
+  if (!/^https?:\/\//i.test(mediaUrl)) {
+    throw new Error('A mídia precisa ser uma URL HTTPS, um arquivo local ou uma variável resolvida.');
+  }
+
+  const response = await fetch(mediaUrl);
+  if (!response.ok) {
+    throw new Error(`Não foi possível baixar a mídia informada (HTTP ${response.status}).`);
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  let resolvedFilename = filename || 'arquivo';
+  try {
+    resolvedFilename = filename || path.basename(new URL(mediaUrl).pathname) || resolvedFilename;
+  } catch {
+    // Keep the fallback filename when the URL cannot provide one.
+  }
+  const mime = response.headers.get('content-type')?.split(';')[0] || inferMimeType(resolvedFilename);
+  return `data:${mime};base64,${buffer.toString('base64')}`;
+}
+
 async function sendMetaWhatsAppMessage(
   ws: WorkspaceState,
   recipientPhone: string,
@@ -257,16 +289,7 @@ async function sendMetaWhatsAppMessage(
         requestPayload = { number: cleanPhone, text: payload.text || '', replyid: payload.replyToMessageId };
         data = await uazapiService.sendText(accountOverride.uazapiToken, cleanPhone, payload.text || '', payload.replyToMessageId);
       } else {
-        let file = payload.mediaUrl || '';
-        if (file.startsWith('/uploads/')) {
-          const filename = path.basename(file);
-          const localPath = path.resolve(UPLOADS_DIR, filename);
-          if (!localPath.startsWith(`${UPLOADS_DIR}${path.sep}`) || !fs.existsSync(localPath)) {
-            throw new Error('O arquivo local informado não foi encontrado.');
-          }
-          const mime = inferMimeType(filename);
-          file = `data:${mime};base64,${fs.readFileSync(localPath).toString('base64')}`;
-        }
+        const file = await resolveUazapiMediaFile(payload.mediaUrl || '', payload.filename);
         if (!file) throw new Error('Nenhuma mídia foi informada.');
         const type = messageType === 'audio' ? 'audio' : messageType;
         requestPayload = {
@@ -585,21 +608,22 @@ async function executeFlowSteps(
       }
     } else if (currentNode.type === 'send_image') {
       const parsedCaption = replaceVariables(currentNode.data.caption || '', session.variables);
+      const parsedMediaUrl = replaceVariables(currentNode.data.mediaUrl || '', session.variables);
       session.history.push({
         id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         sender: 'bot',
         type: 'image',
         content: parsedCaption,
-        mediaUrl: currentNode.data.mediaUrl,
+        mediaUrl: parsedMediaUrl,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      if (isLiveWhatsApp && currentNode.data.mediaUrl) {
+      if (isLiveWhatsApp && parsedMediaUrl) {
         const sendResult = await sendMetaWhatsAppMessage(
           ws,
           session.phoneNumber,
           'image',
-          { mediaUrl: currentNode.data.mediaUrl, caption: parsedCaption },
+          { mediaUrl: parsedMediaUrl, caption: parsedCaption },
           accountCreds
         );
         if (sendResult.logEntry) lastLog = sendResult.logEntry;
@@ -609,22 +633,23 @@ async function executeFlowSteps(
         }
       }
     } else if (currentNode.type === 'send_audio') {
+      const parsedMediaUrl = replaceVariables(currentNode.data.mediaUrl || '', session.variables);
       session.history.push({
         id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         sender: 'bot',
         type: 'audio',
         content: '[Mensagem de Voz / Áudio]',
-        mediaUrl: currentNode.data.mediaUrl,
+        mediaUrl: parsedMediaUrl,
         filename: currentNode.data.filename || 'audio.mp3',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      if (isLiveWhatsApp && currentNode.data.mediaUrl) {
+      if (isLiveWhatsApp && parsedMediaUrl) {
         const sendResult = await sendMetaWhatsAppMessage(
           ws,
           session.phoneNumber,
           'audio',
-          { mediaUrl: currentNode.data.mediaUrl },
+          { mediaUrl: parsedMediaUrl, filename: currentNode.data.filename },
           accountCreds
         );
         if (sendResult.logEntry) lastLog = sendResult.logEntry;
@@ -635,22 +660,23 @@ async function executeFlowSteps(
       }
     } else if (currentNode.type === 'send_video') {
       const parsedCaption = replaceVariables(currentNode.data.caption || '', session.variables);
+      const parsedMediaUrl = replaceVariables(currentNode.data.mediaUrl || '', session.variables);
       session.history.push({
         id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         sender: 'bot',
         type: 'video',
         content: parsedCaption || '[Vídeo Enviado]',
-        mediaUrl: currentNode.data.mediaUrl,
+        mediaUrl: parsedMediaUrl,
         caption: parsedCaption,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      if (isLiveWhatsApp && currentNode.data.mediaUrl) {
+      if (isLiveWhatsApp && parsedMediaUrl) {
         const sendResult = await sendMetaWhatsAppMessage(
           ws,
           session.phoneNumber,
           'video',
-          { mediaUrl: currentNode.data.mediaUrl, caption: parsedCaption },
+          { mediaUrl: parsedMediaUrl, caption: parsedCaption },
           accountCreds
         );
         if (sendResult.logEntry) lastLog = sendResult.logEntry;
@@ -661,23 +687,24 @@ async function executeFlowSteps(
       }
     } else if (currentNode.type === 'send_document') {
       const parsedCaption = replaceVariables(currentNode.data.caption || '', session.variables);
+      const parsedMediaUrl = replaceVariables(currentNode.data.mediaUrl || '', session.variables);
       session.history.push({
         id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         sender: 'bot',
         type: 'document',
         content: parsedCaption,
-        mediaUrl: currentNode.data.mediaUrl,
+        mediaUrl: parsedMediaUrl,
         filename: currentNode.data.filename || 'documento.pdf',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      if (isLiveWhatsApp && currentNode.data.mediaUrl) {
+      if (isLiveWhatsApp && parsedMediaUrl) {
         const sendResult = await sendMetaWhatsAppMessage(
           ws,
           session.phoneNumber,
           'document',
           {
-            mediaUrl: currentNode.data.mediaUrl,
+            mediaUrl: parsedMediaUrl,
             caption: parsedCaption,
             filename: currentNode.data.filename,
           },
