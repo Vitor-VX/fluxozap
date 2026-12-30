@@ -34,22 +34,41 @@ export interface CreateChargeInput {
   isSimulator?: boolean;
 }
 
+/**
+ * The previous adapter persisted /v1/charges, but XPag's native contract is
+ * POST /cashin. Normalize old workspace files at load time so an upgrade does
+ * not keep sending payments to the removed legacy route.
+ */
+export function normalizeXpagConfig(config: Partial<XpagConfig> = {}): XpagConfig {
+  const configuredEndpoint = String(config.chargeEndpoint || '').trim();
+  const chargeEndpoint =
+    !configuredEndpoint || configuredEndpoint.replace(/^\/+/, '') === 'v1/charges'
+      ? '/cashin'
+      : (configuredEndpoint.startsWith('/') ? configuredEndpoint : `/${configuredEndpoint}`);
+
+  return {
+    ...DEFAULT_XPAG_CONFIG,
+    ...config,
+    chargeEndpoint,
+  };
+}
+
 export function loadXpagConfig(dir: string): XpagConfig {
   const file = path.join(dir, 'xpag_config.json');
   if (fs.existsSync(file)) {
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf-8'));
-      return { ...DEFAULT_XPAG_CONFIG, ...saved };
+      return normalizeXpagConfig(saved);
     } catch (err) {
       console.error('Error loading xpag_config.json:', err);
     }
   }
-  return { ...DEFAULT_XPAG_CONFIG };
+  return normalizeXpagConfig();
 }
 
 export function saveXpagConfig(dir: string, config: XpagConfig): void {
   const file = path.join(dir, 'xpag_config.json');
-  fs.writeFileSync(file, JSON.stringify(config, null, 2));
+  fs.writeFileSync(file, JSON.stringify(normalizeXpagConfig(config), null, 2));
 }
 
 export function getPublicXpagConfig(config: XpagConfig) {
@@ -222,7 +241,7 @@ export async function createXpagCharge(
   // XPag Global native API call (/cashin + Client ID/Client Secret headers)
   try {
     const base = config.baseUrl.replace(/\/+$/, '');
-    const endpoint = config.chargeEndpoint || '/cashin';
+    const endpoint = normalizeXpagConfig(config).chargeEndpoint || '/cashin';
     const ep = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     const url = `${base}${ep}`;
 

@@ -22,6 +22,7 @@ import {
   loadXpagPayments,
   formatExpirationDate,
   testXpagConnection,
+  normalizeXpagConfig,
 } from './src/services/xpag';
 import { FlowExecutionCoordinator } from './src/services/flowExecutionRuntime';
 
@@ -2344,7 +2345,7 @@ async function startServer() {
     const ws = (req as WorkspaceRequest).workspace;
     const body = req.body || {};
 
-    ws.xpagConfig = {
+    ws.xpagConfig = normalizeXpagConfig({
       ...ws.xpagConfig,
       environment: body.environment === 'production' ? 'production' : 'sandbox',
       enabled: body.enabled !== undefined ? Boolean(body.enabled) : ws.xpagConfig.enabled,
@@ -2379,7 +2380,7 @@ async function startServer() {
         body.paidConfirmationMessage !== undefined
           ? String(body.paidConfirmationMessage)
           : ws.xpagConfig.paidConfirmationMessage,
-    };
+    });
 
     ws.saveXpagConfigFile();
     const base = getRequestBaseUrl(req);
