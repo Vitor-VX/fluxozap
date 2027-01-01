@@ -311,6 +311,30 @@ export async function createXpagCharge(
     const body = data?.data || data;
     const payeeData = body?.payee_data || body?.payeeData || {};
     const oxxoData = body?.oxxo || {};
+    const isHttpUrl = (value: unknown): value is string =>
+      typeof value === 'string' && /^https?:\/\//i.test(value.trim());
+    const oxxoReferenceCandidates = [
+      payeeData?.reference,
+      payeeData?.payment_reference,
+      body?.reference,
+      body?.payment_reference,
+      oxxoData?.reference,
+      body?.voucher_reference,
+      body?.qr,
+      body?.copy_paste,
+      body?.copyPaste,
+      body?.code,
+      body?.barcode,
+      payeeData?.barcode,
+      oxxoData?.barcode,
+    ];
+    const numericOrTextReference = oxxoReferenceCandidates.find(
+      (value) => value !== undefined && value !== null && String(value).trim() && !isHttpUrl(String(value))
+    );
+    // Some Spark/Muwe responses place the barcode image URL in `reference`,
+    // even though XPag's public contract says it belongs in `barcode`.
+    // Preserve that URL as the image field, never as the cashier code.
+    const referenceUrl = oxxoReferenceCandidates.find((value) => isHttpUrl(String(value || '')));
     const barcodeValue =
       body?.barcode ||
       payeeData?.barcode ||
@@ -321,7 +345,7 @@ export async function createXpagCharge(
     // at the cashier. `request_number` (usually pr_/oxxo_) is only XPag's
     // internal request identifier and must not be shown as the payment code.
     const customerReference = input.method === 'OXXO'
-      ? payeeData?.reference || payeeData?.payment_reference || body?.reference || oxxoData?.reference
+      ? numericOrTextReference
       : body?.reference || body?.request_number || payeeData?.reference || payeeData?.payment_reference;
     const payment: XpagPayment = {
       id: String(body?.id || body?.charge_id || body?.transaction_id || body?.external_id || externalRef),
@@ -350,19 +374,16 @@ export async function createXpagCharge(
         (input.method === 'SPEI' ? 'SPEI' : undefined),
       beneficiary: body?.beneficiary || body?.spei?.beneficiary || undefined,
       reference:
-        customerReference ||
-        body?.payment_reference ||
-        (input.method !== 'OXXO' ? body?.request_number : undefined) ||
-        body?.spei?.reference ||
-        body?.payment_details?.reference ||
-        barcodeValue ||
-        externalRef,
+        input.method === 'OXXO'
+          ? (customerReference || '')
+          : (customerReference || body?.payment_reference || body?.request_number || body?.spei?.reference || body?.payment_details?.reference || barcodeValue || externalRef),
       barcode: barcodeValue,
       barcodeUrl:
         body?.barcode_url ||
         payeeData?.barcode_url ||
         (typeof barcodeValue === 'string' && /^https?:\/\//i.test(barcodeValue) ? barcodeValue : undefined) ||
         oxxoData?.barcode_url ||
+        (input.method === 'OXXO' && isHttpUrl(String(referenceUrl || '')) ? String(referenceUrl) : undefined) ||
         body?.qr_url ||
         undefined,
       voucherUrl:
