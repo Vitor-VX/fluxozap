@@ -317,6 +317,12 @@ export async function createXpagCharge(
       payeeData?.barcode_url ||
       oxxoData?.barcode ||
       undefined;
+    // For OXXO, `payee_data.reference` is the number the customer presents
+    // at the cashier. `request_number` (usually pr_/oxxo_) is only XPag's
+    // internal request identifier and must not be shown as the payment code.
+    const customerReference = input.method === 'OXXO'
+      ? payeeData?.reference || payeeData?.payment_reference || body?.reference || oxxoData?.reference
+      : body?.reference || body?.request_number || payeeData?.reference || payeeData?.payment_reference;
     const payment: XpagPayment = {
       id: String(body?.id || body?.charge_id || body?.transaction_id || body?.external_id || externalRef),
       externalRef,
@@ -344,12 +350,9 @@ export async function createXpagCharge(
         (input.method === 'SPEI' ? 'SPEI' : undefined),
       beneficiary: body?.beneficiary || body?.spei?.beneficiary || undefined,
       reference:
-        body?.reference ||
-        body?.request_number ||
-        payeeData?.reference ||
-        payeeData?.payment_reference ||
+        customerReference ||
         body?.payment_reference ||
-        oxxoData?.reference ||
+        (input.method !== 'OXXO' ? body?.request_number : undefined) ||
         body?.spei?.reference ||
         body?.payment_details?.reference ||
         barcodeValue ||
